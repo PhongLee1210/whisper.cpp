@@ -1,0 +1,16 @@
+import Darwin
+import Foundation
+
+/// `--selftest`: runs every logic check without permissions, audio or a meeting window.
+enum SelfTest {
+    @MainActor
+    static func run() -> Never {
+        var passed = true
+        passed = EngineSelfTest.run() && passed
+        passed = CoreSelfTest.run() && passed
+        passed = VisionSelfTest.run() && passed
+        print(passed ? "SELFTEST PASS" : "SELFTEST FAIL")
+        fflush(stdout)
+        exit(passed ? 0 : 1)
+    }
+}

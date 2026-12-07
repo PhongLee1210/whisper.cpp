@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Speaker captions — Liquid Glass × Compact</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0B5FB0}a:hover{color:#084A8A}
+.gl{background:rgba(255,255,255,.5);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);border:1px solid rgba(255,255,255,.65);box-shadow:inset 0 1px 0 rgba(255,255,255,.85)}
+.dg{backdrop-filter:blur(28px) saturate(170%);-webkit-backdrop-filter:blur(28px) saturate(170%);border:1px solid rgba(255,255,255,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+.cl{display:flex;gap:4px;padding:4px;border-radius:24px;background:rgba(255,255,255,.42);border:1px solid rgba(255,255,255,.7);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+.ib{width:40px;height:40px;border-radius:20px;border:0;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:background .15s}
+.tb{width:28px;height:28px;border-radius:14px;border:0;background:rgba(255,255,255,.08);color:#E6EDF5;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;font:600 12px -apple-system,system-ui,sans-serif}
+.tb:hover{background:rgba(255,255,255,.18)}
+.av{width:26px;height:26px;border-radius:13px;border:0;padding:0;display:flex;align-items:center;justify-content:center;font:700 10px -apple-system,system-ui,sans-serif;letter-spacing:.02em;cursor:pointer;flex-shrink:0}
+.sm .av{width:20px;height:20px;border-radius:10px;font-size:8px}
+.lg::-webkit-scrollbar{width:6px}.lg::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:3px}
+.cr{display:inline-block;width:2px;height:1em;vertical-align:-2px;margin-left:2px;background:currentColor;opacity:.7}
+</style>
+</helmet>
+<div style="width:1080px;height:860px;box-sizing:border-box;padding:28px 32px;display:flex;flex-direction:column;gap:16px;background:#EEF3F8;font-family:-apple-system,'SF Pro Text',system-ui,sans-serif;color:#142B45">
+<div style="display:flex;align-items:baseline;gap:12px">
+<h1 style="margin:0;font-size:24px;font-weight:700">Speaker captions — Liquid Glass × Compact</h1>
+<p style="margin:0;font-size:13px;color:#55708B">Who’s in the room, who’s talking, and everything they said. Press Play, then try the Participants tweak.</p>
+</div>
+<div style="display:flex;gap:24px;height:640px">
+<div style="width:300px;flex-shrink:0;display:flex;flex-direction:column;gap:12px">
+<div style="position:relative;border-radius:14px;overflow:hidden;background:#A9CBEA;padding:14px;box-sizing:border-box;height:236px">
+<div style="position:absolute;width:220px;height:220px;border-radius:110px;background:#5E9BD6;left:-60px;top:10px"></div>
+<div style="position:absolute;width:170px;height:170px;border-radius:85px;background:#F2B07A;right:-40px;top:90px"></div>
+<div style="position:absolute;width:150px;height:150px;border-radius:75px;background:#7FC8B5;left:60px;bottom:-80px"></div>
+<div class="gl" style="position:relative;box-sizing:border-box;padding:12px;border-radius:22px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;align-items:center;gap:8px;font-size:13px">
+<span style="width:8px;height:8px;border-radius:4px;background:{{statusColor}}"></span><b style="flex:1">{{statusText}}</b><span style="font-size:12px;color:#3E5770">{{countText}}</span>
+</div>
+<div style="display:flex;align-items:center;justify-content:space-between">
+<div class="cl">
+<button class="ib" style="{{runStyle}}" onClick="{{toggleRun}}" aria-label="{{runLabel}}" title="{{runLabel}}">
+<sc-if value="{{running}}" hint-placeholder-val="{{ true }}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"></rect></svg></sc-if>
+<sc-if value="{{stopped}}" hint-placeholder-val="{{ false }}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"></path></svg></sc-if>
+</button>
+<button class="ib" style="{{visStyle}}" onClick="{{toggleVis}}" aria-label="Show caption window" aria-pressed="{{visible}}" title="Show caption window"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+<button class="ib" style="{{lockStyle}}" onClick="{{toggleLock}}" aria-label="Lock caption window" aria-pressed="{{locked}}" title="Lock position"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></button>
+</div>
+<div class="cl">
+<button class="ib" style="{{logBtnStyle}}" onClick="{{setLog}}" aria-label="Transcript log view" aria-pressed="{{isLog}}" title="Log"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg></button>
+<button class="ib" style="{{cmpBtnStyle}}" onClick="{{setCompact}}" aria-label="Compact caption bar" aria-pressed="{{isCompact}}" title="Compact"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="14" width="18" height="6" rx="3"></rect><path d="M7 9h10" opacity=".5"></path></svg></button>
+</div>
+</div>
+<p style="margin:0;font-size:12px;color:#3E5770;line-height:1.4">Speaker labels on · auto-detect voices · transcript saved</p>
+</div>
+</div>
+<div style="background:#fff;border-radius:12px;padding:12px 14px;font-size:12px;color:#55708B;line-height:1.5;display:flex;flex-direction:column;gap:8px">
+<b style="color:#142B45;font-size:13px">Adapts to the room</b>
+<div style="display:flex;gap:8px"><b style="color:#142B45;width:44px;flex-shrink:0">2</b><span>Names inline (“You · Speaker 2”), no avatar stack.</span></div>
+<div style="display:flex;gap:8px"><b style="color:#142B45;width:44px;flex-shrink:0">3–6</b><span>Full avatar stack, every person visible.</span></div>
+<div style="display:flex;gap:8px"><b style="color:#142B45;width:44px;flex-shrink:0">7+</b><span>5 avatars + “+N” overflow; colors repeat, initials don’t.</span></div>
+<div style="height:1px;background:#E3EAF2"></div>
+<b style="color:#142B45;font-size:13px">Speaker identity</b>
+<span>Every line carries initials + color + name, never color alone. The active speaker gets a ring in the stack and on their tile.</span>
+<div style="height:1px;background:#E3EAF2"></div>
+<b style="color:#142B45;font-size:13px">Full log, not fragments</b>
+<span>Consecutive lines from one person merge into one turn. Interim words show at 55% until final. Click an avatar to filter to that person.</span>
+</div>
+</div>
+<div style="flex:1;position:relative;border-radius:14px;background:#1C232D;overflow:hidden">
+<div style="position:absolute;inset:0;display:grid;grid-template-columns:{{gridCols}};grid-auto-rows:minmax(0,1fr);gap:8px;padding:8px;box-sizing:border-box">
+<sc-for list="{{tiles}}" as="t" hint-placeholder-count="6">
+<div style="border-radius:10px;position:relative;{{t.style}}">
+<span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-60%);width:44px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;{{t.avStyle}}">{{t.initials}}</span>
+<span style="position:absolute;left:10px;bottom:8px;font-size:11px;color:#E1E8F0;display:flex;align-items:center;gap:6px">{{t.name}}<sc-if value="{{t.active}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" role="img" aria-label="Speaking"><path d="M11 5 6 9H3v6h3l5 4z"></path><path d="M16 8.5a5 5 0 0 1 0 7"></path></svg></sc-if></span>
+</div>
+</sc-for>
+</div>
+
+<sc-if value="{{showLog}}" hint-placeholder-val="{{ true }}">
+<div class="dg" style="position:absolute;right:14px;top:14px;bottom:14px;width:400px;box-sizing:border-box;border-radius:22px;background:rgba(18,24,32,{{glassAlpha}});display:flex;flex-direction:column;color:#fff;overflow:hidden">
+<sc-if value="{{unlocked}}" hint-placeholder-val="{{ true }}"><div style="align-self:center;width:36px;height:4px;border-radius:2px;background:rgba(255,255,255,.3);margin-top:6px" aria-hidden="true"></div></sc-if>
+<div style="display:flex;align-items:center;gap:8px;padding:10px 12px 6px 14px">
+<span style="width:8px;height:8px;border-radius:4px;background:#3DDC97"></span>
+<b style="font-size:13px">Live</b><span style="font-size:12px;color:#AFC0D2">12:04</span>
+<span style="flex:1"></span>
+<button class="tb" onClick="{{setCompact}}" aria-label="Switch to compact bar" title="Compact"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"></path></svg></button>
+<button class="tb" onClick="{{toggleLock}}" aria-label="{{lockLabel}}" title="{{lockLabel}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="{{lockPath}}"></path></svg></button>
+<button class="tb" onClick="{{toggleVis}}" aria-label="Hide caption window" title="Hide"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+</div>
+<div style="display:flex;align-items:center;gap:10px;padding:2px 14px 10px">
+<sc-if value="{{showStack}}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;align-items:center">
+<sc-for list="{{stack}}" as="p" hint-placeholder-count="5">
+<button class="av" style="{{p.style}}" onClick="{{p.pick}}" aria-label="{{p.label}}" aria-pressed="{{p.on}}" title="{{p.label}}">{{p.initials}}</button>
+</sc-for>
+<sc-if value="{{hasOverflow}}" hint-placeholder-val="{{ false }}"><span class="av" style="background:rgba(255,255,255,.14);color:#E6EDF5;margin-left:-6px;box-shadow:0 0 0 2px #121820;cursor:default" title="{{overflowNames}}">+{{overflow}}</span></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{showPair}}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;gap:6px">
+<sc-for list="{{stack}}" as="p" hint-placeholder-count="2">
+<button style="border:0;cursor:pointer;display:flex;align-items:center;gap:6px;padding:3px 10px 3px 3px;border-radius:14px;font:600 12px -apple-system,system-ui,sans-serif;{{p.pillStyle}}" onClick="{{p.pick}}" aria-pressed="{{p.on}}"><span class="av" style="{{p.style}};width:20px;height:20px;font-size:8px;margin:0">{{p.initials}}</span>{{p.name}}</button>
+</sc-for>
+</div>
+</sc-if>
+<span style="font-size:12px;color:#AFC0D2">{{countText}}</span>
+</div>
+<div style="display:flex;align-items:center;gap:10px;margin:0 10px;padding:8px 10px;border-radius:14px;background:rgba(255,255,255,.07)">
+<span class="av" style="{{activeBadge}};cursor:default">{{activeInitials}}</span>
+<div style="flex:1;min-width:0;font-size:12px;color:#AFC0D2"><b style="color:{{activeColor}};font-size:13px">{{activeName}}</b> is speaking</div>
+<svg width="44" height="18" viewBox="0 0 44 18" style="color:{{activeColor}}" aria-hidden="true"><rect x="0" y="7" width="3" height="4" rx="1.5" fill="currentColor"></rect><rect x="6" y="4" width="3" height="10" rx="1.5" fill="currentColor"></rect><rect x="12" y="1" width="3" height="16" rx="1.5" fill="currentColor"></rect><rect x="18" y="5" width="3" height="8" rx="1.5" fill="currentColor"></rect><rect x="24" y="2" width="3" height="14" rx="1.5" fill="currentColor"></rect><rect x="30" y="6" width="3" height="6" rx="1.5" fill="currentColor"></rect><rect x="36" y="4" width="3" height="10" rx="1.5" fill="currentColor"></rect><rect x="42" y="7" width="2" height="4" rx="1" fill="currentColor"></rect></svg>
+</div>
+<sc-if value="{{filtering}}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;align-items:center;gap:8px;margin:8px 14px 0;font-size:12px;color:#AFC0D2">Showing only <b style="color:{{filterColor}}">{{filterName}}</b><button style="margin-left:auto;border:0;background:rgba(255,255,255,.1);color:#E6EDF5;border-radius:10px;padding:3px 10px;font:600 11px -apple-system,system-ui,sans-serif;cursor:pointer" onClick="{{clearFilter}}">Show everyone</button></div>
+</sc-if>
+<div class="lg" style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column-reverse;padding:4px 0" role="log" aria-live="polite" aria-label="Caption transcript">
+<div style="display:flex;flex-direction:column;gap:2px;padding:6px 14px 4px">
+<sc-for list="{{shown}}" as="t" hint-placeholder-count="6">
+<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.06)">
+<span class="av" style="{{t.badge}};cursor:default;margin-top:1px">{{t.initials}}</span>
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+<div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:12px;color:{{t.color}}">{{t.name}}</b><span style="margin-left:auto;font-size:11px;color:#8FA2B6;font-variant-numeric:tabular-nums">{{t.time}}</span></div>
+<p style="margin:0;font-size:{{fontSize}}px;line-height:1.42;color:#F2F5F9">{{t.text}}<sc-if value="{{t.live}}" hint-placeholder-val="{{ false }}"><span style="opacity:.55">{{t.interim}}</span><span class="cr"></span></sc-if></p>
+</div>
+</div>
+</sc-for>
+<sc-if value="{{emptyFilter}}" hint-placeholder-val="{{ false }}"><p style="margin:16px 0;font-size:13px;color:#AFC0D2;text-align:center">{{filterName}} hasn’t spoken yet.</p></sc-if>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:8px;padding:8px 14px 12px;font-size:11px;color:#8FA2B6;border-top:1px solid rgba(255,255,255,.08)">
+<span>{{turnCount}} turns · full transcript saved</span>
+<span style="flex:1"></span>
+<button class="tb" style="width:auto;padding:0 10px;font-size:11px" aria-label="Copy transcript">Copy</button>
+<button class="tb" style="width:auto;padding:0 10px;font-size:11px" aria-label="Search transcript">Search</button>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showCompact}}" hint-placeholder-val="{{ false }}">
+<div class="dg" style="position:absolute;left:50%;bottom:22px;transform:translateX(-50%);width:460px;box-sizing:border-box;border-radius:20px;background:rgba(18,24,32,{{glassAlpha}});color:#fff;padding:8px 10px 10px 12px;display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;align-items:center;gap:8px">
+<span style="width:7px;height:7px;border-radius:4px;background:#3DDC97"></span>
+<div class="sm" style="display:flex;align-items:center">
+<sc-for list="{{stack}}" as="p" hint-placeholder-count="5"><span class="av" style="{{p.style}};cursor:default" title="{{p.label}}">{{p.initials}}</span></sc-for>
+<sc-if value="{{hasOverflow}}" hint-placeholder-val="{{ false }}"><span class="av" style="background:rgba(255,255,255,.14);color:#E6EDF5;margin-left:-5px;box-shadow:0 0 0 2px #121820;cursor:default">+{{overflow}}</span></sc-if>
+</div>
+<span style="font-size:11px;color:#AFC0D2">{{countText}}</span>
+<span style="flex:1"></span>
+<button class="tb" style="width:24px;height:24px" onClick="{{setLog}}" aria-label="Open full transcript" title="Full transcript"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"></path></svg></button>
+<button class="tb" style="width:24px;height:24px" onClick="{{toggleVis}}" aria-label="Hide caption bar" title="Hide"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+</div>
+<sc-if value="{{hasPrev}}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;gap:8px;align-items:center;opacity:.6;font-size:13px;min-width:0">
+<b style="color:{{prev.color}};flex-shrink:0;font-size:12px">{{prev.name}}</b><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{prev.text}}</span>
+</div>
+</sc-if>
+<div style="display:flex;gap:8px;align-items:flex-start">
+<span class="av" style="{{cur.badge}};cursor:default;margin-top:2px">{{cur.initials}}</span>
+<div style="flex:1;min-width:0">
+<b style="font-size:12px;color:{{cur.color}}">{{cur.name}}</b>
+<p style="margin:2px 0 0;font-size:{{fontSize}}px;font-weight:500;line-height:1.35">{{cur.tail}}<span style="opacity:.55">{{cur.interim}}</span><span class="cr"></span></p>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{overlayOff}}" hint-placeholder-val="{{ false }}"><span style="position:absolute;left:0;right:0;bottom:24px;text-align:center;font-size:12px;color:#9FB0C2">{{offText}}</span></sc-if>
+</div>
+</div>
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;font-size:12px">
+<div style="background:#fff;border-radius:10px;padding:10px 12px"><b>Log window</b><br><span style="color:#55708B">dark glass · r22 · 400 × resizable · scroll pinned to live</span></div>
+<div style="background:#fff;border-radius:10px;padding:10px 12px"><b>Compact bar</b><br><span style="color:#55708B">r20 · 460 wide · previous line + current turn</span></div>
+<div style="background:#fff;border-radius:10px;padding:10px 12px"><b>Speaker chips</b><br><span style="color:#55708B">26 pt (20 in bar) · initials · 10-hue palette</span></div>
+<div style="background:#fff;border-radius:10px;padding:10px 12px"><b>Requires</b><br><span style="color:#55708B">macOS 26+ glass; blur fallback for 15</span></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"participants":{"editor":"range","min":2,"max":10,"step":1,"unit":"people","default":6},"fontSize":{"editor":"range","min":13,"max":22,"step":1,"unit":"pt","default":15},"opacity":{"editor":"range","min":40,"max":100,"step":5,"unit":"%","default":90},"$preview":{"width":1080,"height":860}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = { running: true, visible: true, locked: false, mode: 'log', filter: -1 };
+}
+renderVals() {
+const s = this.state;
+const N = Math.max(2, Math.min(10, Math.round(this.props.participants ?? 6)));
+const fontSize = this.props.fontSize ?? 15;
+const opacity = this.props.opacity ?? 90;
+const PAL = ['#6FDCBF', '#7CC0FF', '#FFB86B', '#C9A2FF', '#FF8FB1', '#E6D86A', '#8FE38F', '#FF9F7A', '#9FD8FF', '#D7B98C'];
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; };
+const people = [];
+for (let i = 0; i < N; i++) people.push({ i, name: i === 0 ? 'You' : 'Speaker ' + (i + 1), initials: i === 0 ? 'ME' : 'S' + (i + 1), color: PAL[i] });
+const RAW = [
+{ sp: 1, time: '0:12', text: 'Quick recap before we start: the checkout fix went to staging last night, and the Japan build is waiting on QA.' },
+{ sp: 0, time: '0:31', text: 'I saw that. Is the discount bug still blocking, or did the patch cover it?' },
+{ sp: 2, time: '0:47', text: 'The patch covers the cart page. The confirmation email still shows the old price, so I opened a ticket for it.' },
+{ sp: 1, time: '1:05', text: 'Okay. Add me to that ticket and I’ll take the email template.' },
+{ sp: 3, time: '1:18', text: 'One more thing: the payment sandbox credentials expire Friday. We need someone from the platform team to rotate them.' },
+{ sp: 4, time: '1:42', text: 'I can ping them after this call.' },
+{ sp: 4, time: '1:49', text: 'Do we have a fallback if they can’t get to it before Friday?' },
+{ sp: 2, time: '2:03', text: 'We can extend the old key by a week. Not ideal, but it keeps QA unblocked.' },
+{ sp: 5, time: '2:20', text: 'Then let’s plan the Japan release for Tuesday and keep Monday for refinement.' },
+{ sp: 1, time: '2:36', text: 'Works for me. I’ll update the board and share the checklist', interim: ' with everyone once the', live: true }
+];
+const turns = [];
+RAW.forEach((r) => {
+const sp = r.sp % N;
+const last = turns[turns.length - 1];
+if (last && last.sp === sp) { last.text += ' ' + r.text; if (r.live) { last.live = true; last.interim = r.interim; } }
+else turns.push({ sp, time: r.time, text: r.text, live: !!r.live, interim: r.interim || '' });
+});
+const dress = (t) => { const p = people[t.sp]; return Object.assign({}, t, { name: p.name, initials: p.initials, color: p.color, badge: 'background:' + rgba(p.color, .22) + ';color:' + p.color }); };
+const all = turns.map(dress);
+const active = all[all.length - 1].sp;
+const ap = people[active];
+const filter = s.filter < N ? s.filter : -1;
+const shown = filter < 0 ? all : all.filter((t) => t.sp === filter);
+const pick = (i) => () => this.setState({ filter: this.state.filter === i ? -1 : i });
+const visibleCount = N >= 7 ? 5 : N;
+const stack = people.slice(0, visibleCount).map((p, k) => ({
+name: p.name, initials: p.initials, on: filter === p.i,
+label: p.name + (p.i === active ? ' (speaking)' : '') + ' — filter transcript',
+style: 'background:' + (filter === p.i ? p.color : rgba(p.color, .28)) + ';color:' + (filter === p.i ? '#121820' : p.color) + ';margin-left:' + (k === 0 ? '0' : '-6px') + ';box-shadow:0 0 0 2px ' + (p.i === active ? p.color : '#121820'),
+pillStyle: 'background:' + (filter === p.i ? rgba(p.color, .3) : 'rgba(255,255,255,.08)') + ';color:' + p.color,
+pick: pick(p.i)
+}));
+const cols = N <= 4 ? 2 : N <= 6 ? 3 : 4;
+const BG = ['#3A4A5E', '#4A3F52', '#2F4A46', '#4E4636'];
+const tiles = people.map((p) => ({
+name: p.name, initials: p.initials, active: p.i === active,
+style: 'background:' + BG[p.i % 4] + ';box-shadow:' + (p.i === active ? 'inset 0 0 0 3px ' + p.color : 'none'),
+avStyle: 'background:' + rgba(p.color, .25) + ';color:' + p.color
+}));
+const last = all[all.length - 1];
+const prev = all.length > 1 ? all[all.length - 2] : null;
+const sentences = last.text.split(/(?<=[.?!])\s+/);
+const tail = sentences.slice(-2).join(' ');
+const showWin = s.running && s.visible;
+const off = 'background:transparent;color:#55708B';
+const on = 'background:rgba(255,255,255,.85);color:#0B5FB0';
+return {
+fontSize, glassAlpha: (opacity / 100) * 0.72,
+running: s.running, stopped: !s.running, visible: s.visible, locked: s.locked, unlocked: !s.locked,
+isLog: s.mode === 'log', isCompact: s.mode === 'compact',
+statusText: s.running ? 'Live · 12:04' : 'Stopped', statusColor: s.running ? '#18856C' : '#8A9BAD',
+countText: N + ' in call',
+runLabel: s.running ? 'Stop captions' : 'Start captions',
+runStyle: s.running ? 'background:rgba(22,135,232,.92);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45)' : 'background:rgba(24,133,108,.92);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45)',
+visStyle: s.visible ? on : off, lockStyle: s.locked ? on : off,
+logBtnStyle: s.mode === 'log' ? on : off, cmpBtnStyle: s.mode === 'compact' ? on : off,
+lockLabel: s.locked ? 'Unlock position' : 'Lock position',
+lockPath: s.locked ? 'M8 11V7a4 4 0 0 1 8 0v4' : 'M8 11V7a4 4 0 0 1 7.5-2',
+gridCols: 'repeat(' + cols + ',minmax(0,1fr))', tiles,
+showLog: showWin && s.mode === 'log', showCompact: showWin && s.mode === 'compact',
+overlayOff: !showWin, offText: s.running ? 'Caption window hidden' : 'Captions stopped',
+showStack: N > 2, showPair: N <= 2, stack,
+hasOverflow: N > visibleCount, overflow: N - visibleCount,
+overflowNames: people.slice(visibleCount).map((p) => p.name).join(', '),
+activeName: ap.name, activeInitials: ap.initials, activeColor: ap.color,
+activeBadge: 'background:' + rgba(ap.color, .22) + ';color:' + ap.color + ';box-shadow:0 0 0 2px ' + ap.color,
+filtering: filter >= 0, filterName: filter >= 0 ? people[filter].name : '', filterColor: filter >= 0 ? people[filter].color : '#fff',
+emptyFilter: filter >= 0 && shown.length === 0,
+shown, turnCount: all.length,
+hasPrev: !!prev, prev: prev || { name: '', text: '', color: '#fff' },
+cur: Object.assign({}, last, { tail }),
+toggleRun: () => this.setState({ running: !s.running }),
+toggleVis: () => this.setState({ visible: !s.visible }),
+toggleLock: () => this.setState({ locked: !s.locked }),
+setLog: () => this.setState({ mode: 'log', visible: true }),
+setCompact: () => this.setState({ mode: 'compact', visible: true }),
+clearFilter: () => this.setState({ filter: -1 })
+};
+}
+}
+</script>
+</body>
+</html>

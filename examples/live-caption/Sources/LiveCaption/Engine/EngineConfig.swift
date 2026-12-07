@@ -1,0 +1,60 @@
+import Foundation
+
+enum EngineConfig {
+
+    static let modelFileName = "ggml-small.bin"
+    static let modelResourceName = "ggml-small"
+
+    static let language = "en"
+    static let stepMs = 1000
+    static let maxUtteranceMs = 5000
+    static let keepMs = 200
+    static let silenceCommitMs = 700
+    static let voiceRMSThreshold: Float = 0.02
+    static let micVoiceRMSThreshold: Float = 0.008
+
+    static func voiceRMSThreshold(for speaker: Speaker) -> Float {
+        speaker == .me ? micVoiceRMSThreshold : voiceRMSThreshold
+    }
+
+    static let noAudioTimeout = Duration.seconds(3)
+    static let statsLogInterval = Duration.seconds(5)
+    static let sampleRate = 16_000
+    static let threads = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount))
+
+    static let captureSampleRate = 48_000
+    static let captureChannelCount = 1
+    static let captureQueueDepth = 3
+
+    static func samples(forMs milliseconds: Int) -> Int {
+        sampleRate * milliseconds / 1000
+    }
+
+    static var stepSamples: Int { samples(forMs: stepMs) }
+    static var maxUtteranceSamples: Int { samples(forMs: maxUtteranceMs) }
+    static var keepSamples: Int { samples(forMs: keepMs) }
+    static var silenceCommitSamples: Int { samples(forMs: silenceCommitMs) }
+
+    static func resolveModelPath(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        bundle: Bundle = .main
+    ) throws -> String {
+        let fileManager = FileManager.default
+        var tried: [String] = []
+
+        if let raw = environment["LIVE_CAPTION_MODEL"], !raw.isEmpty {
+            let path = (raw as NSString).expandingTildeInPath
+            if fileManager.fileExists(atPath: path) {
+                return path
+            }
+            tried.append(path)
+        }
+
+        if let url = bundle.url(forResource: modelResourceName, withExtension: "bin") {
+            return url.path
+        }
+        tried.append("<app bundle>/\(modelFileName)")
+
+        throw CaptionEngineError.modelMissing(tried.joined(separator: " or "))
+    }
+}

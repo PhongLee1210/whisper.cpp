@@ -1,0 +1,156 @@
+import SwiftUI
+
+/// Scrolling transcript, one row per turn. Pinned to the newest line while `followLive` is on;
+/// scrolling up turns it off and shows "Jump to live".
+struct TranscriptList: View {
+    var store: CaptionStore
+
+    @AppStorage(CaptionAppearance.fontSizeKey)
+    private var fontSize = CaptionAppearance.defaultFontSize
+
+    private static let bottomTolerance: CGFloat = 24
+    private static let bottomID = "transcript-bottom"
+
+    var body: some View {
+        let ui = store.ui
+        let transcript = store.transcript
+        let rows = transcript.rows(filter: ui.filter, query: ui.searchQuery)
+        let size = CGFloat(min(max(fontSize, 13), 22))
+
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        TurnRow(row: row, participant: transcript.participant(row.speakerId),
+                                time: transcript.elapsedLabel(row.startTime), fontSize: size,
+                                showsDivider: row.id != rows.last?.id)
+                    }
+                    if rows.isEmpty { emptyState(ui: ui, transcript: transcript) }
+                    Color.clear.frame(height: 1).id(Self.bottomID)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.automatic)
+            .defaultScrollAnchor(.bottom)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height
+                    >= geometry.contentSize.height - Self.bottomTolerance
+            } action: { _, atBottom in
+                if ui.followLive != atBottom { ui.followLive = atBottom }
+            }
+            .onChange(of: Self.contentSignature(rows)) {
+                guard ui.followLive else { return }
+                proxy.scrollTo(Self.bottomID, anchor: .bottom)
+            }
+            .onChange(of: transcript.turns.last?.id) { _, newID in
+                announceFinalTurn(newID)
+            }
+            .overlay(alignment: .bottom) {
+                if !ui.followLive {
+                    Button {
+                        ui.followLive = true
+                        proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                    } label: {
+                        Label("Jump to live", systemImage: "arrow.down")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(ChipButtonStyle(size: 26, wide: true))
+                    .padding(.bottom, 8)
+                    .accessibilityLabel("Jump to live captions")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Caption transcript")
+    }
+
+    @ViewBuilder
+    private func emptyState(ui: OverlayUIState, transcript: TranscriptStore) -> some View {
+        let message: String? = if let id = ui.filter {
+            "\(transcript.participant(id)?.displayName ?? "This speaker") hasn’t spoken yet."
+        } else if !ui.searchQuery.isEmpty {
+            "No lines match “\(ui.searchQuery)”."
+        } else {
+            nil
+        }
+        if let message {
+            Text(message)
+                .font(.system(size: 13))
+                .foregroundStyle(SpeakerTokens.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+        }
+    }
+
+    /// Changes whenever a row is added or the last row's text grows.
+    private static func contentSignature(_ rows: [TranscriptRow]) -> String {
+        guard let last = rows.last else { return "" }
+        return "\(rows.count)-\(last.id)-\(last.finalText.count)-\(last.interimText.count)"
+    }
+
+    /// VoiceOver reads new final turns only, never interim text.
+    private func announceFinalTurn(_ id: UUID?) {
+        guard let id, let turn = store.transcript.turns.first(where: { $0.id == id }) else { return }
+        let name = store.transcript.participant(turn.speakerId)?.displayName ?? "Speaker"
+        AccessibilityNotification.Announcement("\(name): \(turn.finalText)").post()
+    }
+}
+
+/// Badge, colored name, m:ss on the right, then the full text with interim text dimmed.
+struct TurnRow: View {
+    let row: TranscriptRow
+    let participant: Participant?
+    let time: String
+    let fontSize: CGFloat
+    var showsDivider = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            SpeakerAvatar(participant: participant)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(participant?.displayName ?? "Speaker")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(SpeakerTokens.color(participant))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(time)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(SpeakerTokens.tertiary)
+                }
+                captionText
+                    .font(.system(size: fontSize))
+                    .lineSpacing(fontSize * 0.2)
+                    .foregroundStyle(SpeakerTokens.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) {
+            if showsDivider {
+                Rectangle().fill(SpeakerTokens.hairline).frame(height: 1)
+            }
+        }
+        .id(row.id)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(participant?.displayName ?? "Speaker"), \(time): \(row.finalText) \(row.interimText)")
+    }
+
+    @ViewBuilder
+    private var captionText: some View {
+        let separator = row.finalText.isEmpty || row.interimText.isEmpty ? "" : " "
+        if row.isLive {
+            TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                let on = reduceMotion || Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
+                Text("\(row.finalText)\(separator)\(Text(row.interimText).foregroundStyle(SpeakerTokens.text.opacity(0.55)))\(Text("|").foregroundStyle(SpeakerTokens.text.opacity(on ? 0.8 : 0)))")
+            }
+        } else {
+            Text(row.finalText)
+        }
+    }
+}
