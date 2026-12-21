@@ -4,6 +4,8 @@ import SwiftUI
 struct ControlPopoverView: View {
     var store: CaptionStore
 
+    @Environment(\.openWindow) private var openWindow
+
     @AppStorage(CaptionAppearance.fontSizeKey)
     private var fontSize = CaptionAppearance.defaultFontSize
     @AppStorage(CaptionAppearance.backgroundOpacityKey)
@@ -241,6 +243,65 @@ struct ControlPopoverView: View {
         default:
             EmptyView()
         }
+
+        if !store.isRunning && !store.isBusy, let meeting = store.lastMeeting {
+            savedMeetingRow(meeting)
+        }
+
+        if let error = store.recorderError {
+            failureMessage(error)
+        }
+    }
+
+    /// The meeting saved by the last Stop: a summary line, an editable
+    /// title and the keep / browse actions. Cleared by the next Start.
+    private func savedMeetingRow(_ meeting: MeetingMeta) -> some View {
+        @Bindable var store = store
+
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.xxs) {
+                if meeting.kept {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(DesignTokens.Popover.accent)
+                }
+                Text(savedMeetingSummary(meeting))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+
+            TextField("Title", text: $store.meetingTitleDraft)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .onSubmit { store.renameLastMeeting(store.meetingTitleDraft) }
+                .accessibilityLabel("Meeting title")
+
+            HStack(spacing: DesignTokens.Spacing.xs) {
+                Button("Keep") {
+                    store.keepLastMeeting()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(meeting.kept)
+
+                Button("Meetings…") {
+                    openWindow(id: "meetings")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "Saved draft · 3 min" / "Kept · 3 min"; whole minutes, "<1" under a
+    /// minute, never negative.
+    private func savedMeetingSummary(_ meeting: MeetingMeta) -> String {
+        let end = meeting.endedAt ?? meeting.startedAt
+        let seconds = max(0, end.timeIntervalSince(meeting.startedAt))
+        let minutes = seconds < 60 ? "<1" : "\(Int(seconds / 60))"
+        return "\(meeting.kept ? "Kept" : "Saved draft") · \(minutes) min"
     }
 
     private func permissionMessage(_ kind: PermissionKind) -> some View {

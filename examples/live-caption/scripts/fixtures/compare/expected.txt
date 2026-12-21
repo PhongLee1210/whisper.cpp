@@ -1,0 +1,6 @@
+coverage: 80.0% (matched 16 / 20 ref words)
+duplicated_4grams: 1
+  lorem ipsum dolor sit
+out_of_order: 1
+missing_spans:
+  4 words @ ~t=2.5s: "quebec romeo sierra tango"

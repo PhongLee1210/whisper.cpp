@@ -101,6 +101,8 @@ Every control is icon-only, so each has a `.help` tooltip and an `accessibilityL
 - Appearance changes never restart capture or reload the model.
 - Persist source toggles, overlay visibility, lock state, overlay position and width, font size, and background opacity. Do not persist a forced running state across relaunches.
 - The menu bar icon (`captions.bubble` / `captions.bubble.fill`) shows running state without relying on color.
+- After Stop, the message slot shows the meeting just saved: "Saved draft · 12 min" (or ★ "Kept · 12 min"), a title field (Return renames and keeps it), and **Keep** / **Meetings…** buttons. The row disappears on the next Start. A meeting where nothing was said is not saved, so no row appears.
+- If the meeting cannot be written to disk, the message slot shows "Can't save this meeting: …" in the failure style. Captioning keeps running.
 
 ## 4. Screen B — Floating caption overlay
 
@@ -186,6 +188,42 @@ The source badge carries the status; there are no status rows.
 - Partial text follows the final text in the same paragraph; committing only changes its opacity, so nothing jumps.
 - A partial update re-renders only its own row. The container observes only each feed's `hasText` and `activity`.
 - Pipeline failures (permission, capture stopped) are shown in the popover; the overlay hides.
+
+## 4b. Screen C — Meetings window
+
+### Purpose
+
+Browse, rename, keep, export and delete saved meetings. Opened from **Meetings…** in the popover (`Window("Meetings", id: "meetings")`, 900 × 560 default, 720 × 440 minimum).
+
+### Layout
+
+```text
+┌ Sidebar ───────────────┬ Detail ──────────────────────────── [★ Keep] [⧉ Copy] [📁] [🗑] ┐
+│ ● Recording…    09:32  │ Roadmap review                     (title field)               │
+│ Today                  │ 21 Dec 2026 at 09:32 · 42 min · You, Priya                     │
+│   Roadmap review  ★    │ ┌ dark transcript surface ─────────────────────────────────┐ │
+│   09:32 · 42 min       │ │ ME You                                              0:00 │ │
+│ Yesterday              │ │ PR Priya                                            0:06 │ │
+│   Sun 20 Dec 15:05     │ │ ───────────────── gap 0:09 ─────────────────            │ │
+│   15:05 · 25 min  6d   │ └──────────────────────────────────────────────────────────┘ │
+│ Earlier                │                                                                │
+└────────────────────────┴──────────────────────────────────────────────────────────────────┘
+```
+
+### Behavior
+
+- Sidebar sections: Today / Yesterday / Earlier, newest first. A row shows the title, start time and duration, ★ when kept, otherwise "Expires in Nd" (or "Expires today"; abbreviated "6d" in the diagram), and "Interrupted" when the app quit mid-meeting.
+- While capturing, the current meeting is pinned on top as "Recording…". Selecting it shows the live transcript, read-only. When it stops, it moves into the list as a saved meeting.
+- Detail: the title is editable; Return commits it and marks the meeting kept. Below it: date, duration, participants, then the transcript (`TranscriptList(isLive: false)`, the same rows as the live log) with gap rows "── gap m:ss ──".
+- Toolbar (saved meeting selected only): Keep, Copy as Markdown, Reveal in Finder, Delete (confirmation dialog). The current recording can't be deleted.
+- Only the selected meeting's transcript is loaded. The list reads only each `meta.json`.
+
+### Storage and retention
+
+- `~/Documents/Meetings/<yyyy-MM-dd_HHmm_xxxx>/` per meeting: `meta.json` (title, start, end, kept, interrupted, participants, model; written atomically) and `segments.jsonl` (one line per finalized caption or capture gap, appended as it is committed, so a crash loses at most the line being transcribed).
+- New meetings are **drafts**. Drafts older than 7 days are deleted at the next launch. Renaming or pressing Keep makes a meeting **kept**; kept meetings are never deleted automatically.
+- At launch, before any capture: meetings without an end time are closed as Interrupted (end = last recorded line), then expired drafts are purged.
+- Audio is never written to disk, only text.
 
 ## 5. Interaction states
 
@@ -277,7 +315,7 @@ enum DesignTokens {
 
 ## 8. Out of scope
 
-No user-facing model selection, language detection settings, translation controls, theme picker, waveform visualizer, caption export, transcript history screen, onboarding wizard, or multi-page preferences window.
+No user-facing model selection, language detection settings, translation controls, theme picker, waveform visualizer, audio recording, onboarding wizard, or multi-page preferences window. Transcript history and export are limited to the Meetings window (§4b): Markdown copy only, no other formats, no search across meetings, no cloud sync.
 
 The model (`ggml-small.bin`) and language/transcription configuration remain internal implementation defaults, not UI options. Changes to those defaults require an app update or developer configuration rather than additional user controls.
 
@@ -297,3 +335,8 @@ The model (`ggml-small.bin`) and language/transcription configuration remain int
 - [ ] Permission denial and capture failure have clear recovery paths.
 - [ ] Same layout on macOS 15 (materials) and macOS 26 (Liquid Glass); popover correct in Light and Dark.
 - [ ] Full-screen and screen-sharing behavior is verified on the target macOS build.
+- [ ] Force-quit during a meeting, relaunch: the meeting shows Interrupted and every committed line is present.
+- [ ] Stop mid-sentence: the last sentence is saved.
+- [ ] Sleep or switch audio output during a meeting: one meeting record, with a gap row.
+- [ ] A draft older than 7 days is gone after relaunch; kept meetings are never purged.
+- [ ] Meetings window closed: idle CPU unchanged. A 1-hour meeting opens in under 200 ms.

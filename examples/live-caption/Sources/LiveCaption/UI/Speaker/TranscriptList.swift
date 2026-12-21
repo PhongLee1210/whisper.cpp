@@ -3,7 +3,10 @@ import SwiftUI
 /// Scrolling transcript, one row per turn. Pinned to the newest line while `followLive` is on;
 /// scrolling up turns it off and shows "Jump to live".
 struct TranscriptList: View {
-    var store: CaptionStore
+    var transcript: TranscriptStore
+    var ui: OverlayUIState
+    /// Live meetings auto-follow the newest line and announce new turns; saved meetings don't.
+    var isLive = true
 
     @AppStorage(CaptionAppearance.fontSizeKey)
     private var fontSize = CaptionAppearance.defaultFontSize
@@ -12,27 +15,29 @@ struct TranscriptList: View {
     private static let bottomID = "transcript-bottom"
 
     var body: some View {
-        let ui = store.ui
-        let transcript = store.transcript
-        let rows = transcript.rows(filter: ui.filter, query: ui.searchQuery)
+        let rows = transcript.rows(filter: ui.filter, query: ui.searchQuery, includeGaps: true)
         let size = CGFloat(min(max(fontSize, 13), 22))
 
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row in
-                        TurnRow(row: row, participant: transcript.participant(row.speakerId),
-                                time: transcript.elapsedLabel(row.startTime), fontSize: size,
-                                showsDivider: row.id != rows.last?.id)
+                        if row.isGap {
+                            GapRow(duration: row.gapDuration ?? 0, time: transcript.elapsedLabel(row.startTime))
+                        } else {
+                            TurnRow(row: row, participant: transcript.participant(row.speakerId),
+                                    time: transcript.elapsedLabel(row.startTime), fontSize: size,
+                                    showsDivider: row.id != rows.last?.id)
+                        }
                     }
-                    if rows.isEmpty { emptyState(ui: ui, transcript: transcript) }
+                    if rows.isEmpty { emptyState }
                     Color.clear.frame(height: 1).id(Self.bottomID)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
             }
             .scrollIndicators(.automatic)
-            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(isLive ? .bottom : nil)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.containerSize.height
                     >= geometry.contentSize.height - Self.bottomTolerance
@@ -40,14 +45,14 @@ struct TranscriptList: View {
                 if ui.followLive != atBottom { ui.followLive = atBottom }
             }
             .onChange(of: Self.contentSignature(rows)) {
-                guard ui.followLive else { return }
+                guard isLive, ui.followLive else { return }
                 proxy.scrollTo(Self.bottomID, anchor: .bottom)
             }
             .onChange(of: transcript.turns.last?.id) { _, newID in
-                announceFinalTurn(newID)
+                if isLive { announceFinalTurn(newID) }
             }
             .overlay(alignment: .bottom) {
-                if !ui.followLive {
+                if isLive && !ui.followLive {
                     Button {
                         ui.followLive = true
                         proxy.scrollTo(Self.bottomID, anchor: .bottom)
@@ -66,7 +71,7 @@ struct TranscriptList: View {
     }
 
     @ViewBuilder
-    private func emptyState(ui: OverlayUIState, transcript: TranscriptStore) -> some View {
+    private var emptyState: some View {
         let message: String? = if let id = ui.filter {
             "\(transcript.participant(id)?.displayName ?? "This speaker") hasn’t spoken yet."
         } else if !ui.searchQuery.isEmpty {
@@ -91,9 +96,40 @@ struct TranscriptList: View {
 
     /// VoiceOver reads new final turns only, never interim text.
     private func announceFinalTurn(_ id: UUID?) {
-        guard let id, let turn = store.transcript.turns.first(where: { $0.id == id }) else { return }
-        let name = store.transcript.participant(turn.speakerId)?.displayName ?? "Speaker"
+        guard let id, let turn = transcript.turns.first(where: { $0.id == id }) else { return }
+        let name = transcript.participant(turn.speakerId)?.displayName ?? "Speaker"
         AccessibilityNotification.Announcement("\(name): \(turn.finalText)").post()
+    }
+}
+
+/// Centered `── gap m:ss ──` divider marking a stretch where capture dropped.
+struct GapRow: View {
+    let duration: Double
+    let time: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Rectangle().fill(SpeakerTokens.hairline).frame(height: 1)
+            Text("gap \(Self.durationLabel(duration))")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(SpeakerTokens.tertiary)
+            Rectangle().fill(SpeakerTokens.hairline).frame(height: 1)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Capture gap, \(Int(duration.rounded(.down))) seconds, at \(time)")
+    }
+
+    /// m:ss rounded down; h:mm:ss once a gap spans an hour.
+    private static func durationLabel(_ duration: Double) -> String {
+        let total = Int(duration.rounded(.down))
+        let hours = total / 3600
+        let minutes = (total / 60) % 60
+        let seconds = total % 60
+        if hours >= 1 {
+            return "\(hours):\(String(format: "%02d", minutes)):\(String(format: "%02d", seconds))"
+        }
+        return "\(total / 60):\(String(format: "%02d", seconds))"
     }
 }
 

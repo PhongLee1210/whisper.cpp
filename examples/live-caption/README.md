@@ -32,6 +32,8 @@ It transcribes both locally with whisper.cpp and shows the result in a floating 
 - **Filter and search.** Click an avatar to show only that person's turns. Search filters turns by text. Copy puts the transcript on the clipboard as `[m:ss] Name: text`.
 - **Lock and unlock.** Unlocked, you can drag the window by its header. Locked, it ignores all clicks so it never gets in the way of the meeting.
 - **Accessibility.** VoiceOver announces final turns only, never text that is still changing. Icon buttons have labels. Text contrast is at least 4.5:1.
+- **Saved meetings.** Every meeting is written to `~/Documents/Meetings` while it runs, so a crash or force-quit loses at most the line being transcribed. After Stop, the popover offers a title field and **Keep**. The **Meetings** window lists past meetings by day: open one to read it, rename it, copy it as Markdown, reveal it in Finder, or delete it. Drafts are deleted after 7 days; kept meetings stay until you delete them.
+- **Capture recovery.** If system audio capture stops (sleep, output device change), the app restarts it after 1, 2 and 5 s and marks the missing span as a gap row in the transcript.
 - **Look.** Liquid Glass on macOS 26, with an `NSVisualEffectView` fallback on macOS 15.
 
 ## Status
@@ -40,6 +42,7 @@ It transcribes both locally with whisper.cpp and shows the result in a floating 
 |---|---|
 | Local transcription of system audio and microphone (Metal GPU) | Works |
 | Speaker window: Log and Compact modes, filter, search, copy, lock | Works |
+| Saved meetings, Meetings window, Markdown copy, 7-day draft retention | Works; force-quit, sleep and device-switch recovery not yet checked by hand |
 | "You" for the microphone, "Speaker 2" for all system audio | Works |
 | **Names for remote speakers, read from the Teams meeting window** | **Prototype**: `--probe-speaker` only, not wired into the app yet |
 
@@ -152,6 +155,11 @@ swift build                                                    # debug build
 mkdir -p /tmp/lc && .build/debug/LiveCaption --snapshot /tmp/lc   # render the UI to PNGs
 LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
   .build/debug/LiveCaption --transcribe-file ../../samples/jfk.wav   # transcribe a file, no permissions needed
+LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
+  .build/debug/LiveCaption --transcribe-file clip.wav --realtime > run.jsonl   # feed the file through the live pipeline at 1x speed
+python3 scripts/compare-transcript.py run.jsonl ref.txt         # coverage, duplicates, out-of-order vs. a reference text
+LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
+  .build/debug/LiveCaption --e2e-meeting clip.wav /tmp/e2e        # file -> engine -> saved meeting -> Meetings window PNGs, E2E PASS/FAIL
 .build/debug/LiveCaption --coach-file scripts/fixtures/coach/me-rambled.txt  # reply coach on a text transcript
 .build/debug/LiveCaption --probe-speaker --list                # list meeting windows
 .build/debug/LiveCaption --probe-speaker --seconds 60          # print the detected active speaker every 0.5 s
@@ -163,7 +171,7 @@ Without Xcode, the SwiftUI macros `@State`, `#Preview` and `@Entry` don't compil
 ## Privacy
 
 - Audio is transcribed on the device. Nothing is uploaded.
-- The transcript is kept in memory only and is cleared when captions start again.
+- Meeting transcripts (text only, never audio) are saved under `~/Documents/Meetings`. Drafts are deleted after 7 days. Delete any meeting from the Meetings window.
 - The reply coach runs Apple's on-device model; the transcript is not sent anywhere.
 - The speaker probe reads meeting window pixels in memory. It writes frames to disk only with `--dump`, which is meant for calibration.
 
