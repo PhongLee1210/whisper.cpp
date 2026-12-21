@@ -1,0 +1,2 @@
+Ben: How is the migration going? Are we still on track for the end of the month?
+Me: Yeah so the thing is, we finished the schema part, mostly, but the backfill, the backfill is slow because the old table has no index and we, we didn't plan for that, so maybe one more week.

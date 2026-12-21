@@ -3,6 +3,13 @@ import Foundation
 @MainActor
 enum CoreSelfTest {
     static func run() -> Bool {
+        let extraPassed = [
+            MeetingRecorderSelfTest.run(),
+            MeetingLibrarySelfTest.run(),
+            MeetingMarkdownSelfTest.run(),
+            CaptionStoreSelfTest.run(),
+            MeetingsModelSelfTest.run(),
+        ].allSatisfy { $0 }
         let checks: [(name: String, detail: String?)] = [
             ("same-speaker segments merge into the last turn, at any gap", mergeCheck()),
             ("a different speaker makes a new turn", differentSpeakerCheck()),
@@ -16,6 +23,15 @@ enum CoreSelfTest {
             ("filter, query and the plainText format", filterQueryCheck()),
             ("elapsedLabel(start + 156) is 2:36", elapsedLabelCheck()),
             ("speaker resolvers", resolverCheck()),
+            ("meeting meta and lines round-trip through JSON", meetingRecordRoundTripCheck()),
+            ("a truncated last JSONL line is skipped", truncatedLineCheck()),
+            ("merge-on-load matches the live merge", loadMergeCheck()),
+            ("gaps: begin + turns + gap keeps turns", gapTurnsCheck()),
+            ("a live segment never attaches to a gap row", gapLiveCheck()),
+            ("load replays gap lines", gapLoadCheck()),
+            ("zero-length gaps are ignored", gapZeroLengthCheck()),
+            ("plainText interleaves gaps by time", gapPlainTextCheck()),
+            ("folder name format", folderNameCheck()),
         ]
 
         var passed = true
@@ -27,7 +43,7 @@ enum CoreSelfTest {
                 print("PASS \(check.name)")
             }
         }
-        return passed
+        return passed && extraPassed
     }
 
     private static let remote = RosterEntry(id: "remote-2", displayName: "Speaker 2")
@@ -273,6 +289,223 @@ enum CoreSelfTest {
         fake.scriptedRemote = scripted
         if fake.resolve(.them, segment: segment) != scripted { return "fake scripted .them ignored" }
         if fake.activeRemote != scripted { return "fake activeRemote is not the scripted entry" }
+        return nil
+    }
+
+    private static func meetingRecordRoundTripCheck() -> String? {
+        let meta = MeetingMeta(
+            id: "2026-12-21_0930_ab12",
+            title: "Standup",
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            endedAt: Date(timeIntervalSince1970: 1_800_003_600),
+            kept: true,
+            interrupted: false,
+            participants: [
+                ParticipantSnapshot(id: "you", displayName: "You"),
+                ParticipantSnapshot(id: "remote-2", displayName: "Speaker 2"),
+            ],
+            model: "base.en"
+        )
+        guard let metaData = try? MeetingCodec.encoder().encode(meta),
+              let decodedMeta = try? MeetingCodec.decoder().decode(MeetingMeta.self, from: metaData) else {
+            return "meta encode or decode threw"
+        }
+        if decodedMeta != meta { return "decoded meta \(decodedMeta) != \(meta)" }
+
+        let lines: [MeetingLine] = [
+            .segment(SegmentLine(t: 10.5, d: 1.25, ch: "them", spk: "remote-2", text: "Hello")),
+            .gap(GapLine(gap: 12, d: 0.5)),
+        ]
+        var data = Data()
+        for line in lines {
+            guard let encoded = try? MeetingCodec.encodeLine(line) else { return "encodeLine threw" }
+            data += encoded
+        }
+        let decoded = MeetingCodec.decodeLines(data)
+        if decoded != lines { return "decoded lines \(decoded) != \(lines)" }
+        return nil
+    }
+
+    private static func truncatedLineCheck() -> String? {
+        guard
+            let goodSegment = try? MeetingCodec.encodeLine(
+                .segment(SegmentLine(t: 1, d: 2, ch: "them", spk: "remote-2", text: "Hi"))
+            ),
+            let goodGap = try? MeetingCodec.encodeLine(.gap(GapLine(gap: 3.5, d: 0.5)))
+        else { return "encodeLine threw" }
+        let data = goodSegment + goodGap + Data("{\"t\":1.0,\"d\"".utf8)
+        let lines = MeetingCodec.decodeLines(data)
+        if lines.count != 2 { return "expected 2 lines, got \(lines.count)" }
+        return nil
+    }
+
+    private static func loadMergeCheck() -> String? {
+        let segments = [
+            SegmentLine(t: 10, d: 1, ch: "me", spk: "you", text: "Hello"),
+            SegmentLine(t: 12.2, d: 0.8, ch: "me", spk: "you", text: "world"),
+            SegmentLine(t: 15, d: 1, ch: "them", spk: "remote-2", text: "Hey there"),
+        ]
+        let meta = MeetingMeta(
+            id: "2026-12-21_0930_ab12",
+            title: "Standup",
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            endedAt: nil,
+            kept: true,
+            interrupted: false,
+            participants: [
+                ParticipantSnapshot(id: "you", displayName: "You"),
+                ParticipantSnapshot(id: "remote-2", displayName: "Speaker 2"),
+            ],
+            model: "base.en"
+        )
+
+        let live = TranscriptStore()
+        live.begin(at: 0)
+        for segment in segments {
+            live.applyCommit(
+                Speaker(rawValue: segment.ch) ?? .them,
+                text: segment.text,
+                segment: SegmentTime(start: segment.t, end: segment.t + segment.d),
+                speaker: segment.spk == ParticipantIDs.you ? .you : remote
+            )
+        }
+
+        let loaded = TranscriptStore()
+        loaded.load(meta: meta, lines: segments.map(MeetingLine.segment))
+
+        let liveTexts = live.turns.map(\.finalText)
+        let loadedTexts = loaded.turns.map(\.finalText)
+        if loadedTexts != liveTexts { return "texts \(loadedTexts) != live \(liveTexts)" }
+        if loadedTexts != ["Hello world", "Hey there"] { return "texts \(loadedTexts)" }
+
+        let liveSpeakers = live.turns.map(\.speakerId)
+        let loadedSpeakers = loaded.turns.map(\.speakerId)
+        if loadedSpeakers != liveSpeakers { return "speakers \(loadedSpeakers) != live \(liveSpeakers)" }
+        return nil
+    }
+
+    /// The store used by the gap checks: two turns around one 7 s gap.
+    private static func makeGapStore() -> TranscriptStore {
+        let store = TranscriptStore()
+        store.begin(at: 100)
+        store.applyCommit(.me, text: "a", segment: SegmentTime(start: 101, end: 102), speaker: .you)
+        store.addGap(SegmentTime(start: 103, end: 110))
+        store.applyCommit(.them, text: "b", segment: SegmentTime(start: 111, end: 112), speaker: remote)
+        return store
+    }
+
+    private static func gapTurnsCheck() -> String? {
+        let store = makeGapStore()
+        if store.turns.count != 2 { return "turn count \(store.turns.count)" }
+        if store.gaps.count != 1 { return "gap count \(store.gaps.count)" }
+
+        var rows = store.rows(filter: nil, includeGaps: true)
+        if rows.count != 3 { return "includeGaps rows \(rows.count)" }
+        if rows[0].finalText != "a" || rows[0].isGap { return "first row is not turn A: \(rows[0].finalText)" }
+        if rows[1].id != "gap-103000" || rows[1].gapDuration != 7 || rows[1].speakerId != "" {
+            return "gap row id \(rows[1].id), duration \(String(describing: rows[1].gapDuration))"
+        }
+        if rows[2].finalText != "b" || rows[2].isGap { return "last row is not turn B: \(rows[2].finalText)" }
+
+        rows = store.rows(filter: nil)
+        if rows.count != 2 || rows.contains(where: \.isGap) { return "default rows \(rows.count)" }
+        if store.rows(filter: "you", includeGaps: true).contains(where: \.isGap) { return "filter rows include a gap" }
+        if store.rows(filter: nil, query: "a", includeGaps: true).contains(where: \.isGap) { return "query rows include a gap" }
+
+        store.addGap(SegmentTime(start: 90, end: 92))
+        if store.gaps != [SegmentTime(start: 90, end: 92), SegmentTime(start: 103, end: 110)] {
+            return "gaps not sorted by start: \(store.gaps)"
+        }
+        return nil
+    }
+
+    private static func gapLiveCheck() -> String? {
+        let store = TranscriptStore()
+        store.begin(at: 0)
+        store.applyCommit(.me, text: "turn one", segment: SegmentTime(start: 10, end: 11), speaker: .you)
+        store.addGap(SegmentTime(start: 12, end: 14))
+        store.applyPartial(.me, text: "partial words", segment: SegmentTime(start: 15, end: 16), speaker: .you)
+
+        let rows = store.rows(filter: nil, includeGaps: true)
+        if rows.count != 3 { return "rows \(rows.count)" }
+        if rows[0].isLive || rows[0].interimText != "" { return "turn row took the interim text" }
+        let gapRow = rows[1]
+        if gapRow.id != "gap-12000" || gapRow.gapDuration != 2 || gapRow.isLive
+            || gapRow.finalText != "" || gapRow.interimText != "" {
+            return "gap row changed: \(gapRow)"
+        }
+        let liveRow = rows[2]
+        if liveRow.id != "live-me" || !liveRow.isLive { return "live row id \(liveRow.id)" }
+        if liveRow.speakerId != "you" || liveRow.interimText != "partial words" || liveRow.finalText != "" {
+            return "live row content wrong"
+        }
+        if liveRow.gapDuration != nil { return "live row is marked as a gap" }
+        return nil
+    }
+
+    private static func gapLoadCheck() -> String? {
+        let meta = MeetingMeta(
+            id: "2026-12-21_0930_ab12",
+            title: "Standup",
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            endedAt: nil,
+            kept: true,
+            interrupted: false,
+            participants: [
+                ParticipantSnapshot(id: "you", displayName: "You"),
+                ParticipantSnapshot(id: "remote-2", displayName: "Speaker 2"),
+            ],
+            model: "base.en"
+        )
+        let lines: [MeetingLine] = [
+            .segment(SegmentLine(t: 0, d: 2, ch: "me", spk: "you", text: "one")),
+            .gap(GapLine(gap: 3, d: 4)),
+            .segment(SegmentLine(t: 8, d: 1, ch: "them", spk: "remote-2", text: "two")),
+        ]
+
+        let store = TranscriptStore()
+        store.load(meta: meta, lines: lines)
+
+        if store.gaps != [SegmentTime(start: 3, end: 7)] { return "gaps \(store.gaps)" }
+        if store.turns.count != 2 { return "turn count \(store.turns.count)" }
+        let rows = store.rows(filter: nil, includeGaps: true)
+        if rows.count != 3 { return "rows \(rows.count)" }
+        if rows[1].gapDuration != 4 { return "gap row duration \(String(describing: rows[1].gapDuration))" }
+        return nil
+    }
+
+    private static func gapZeroLengthCheck() -> String? {
+        let store = TranscriptStore()
+        store.begin(at: 0)
+        store.addGap(SegmentTime(start: 5, end: 5))
+        store.addGap(SegmentTime(start: 6, end: 5))
+        if !store.gaps.isEmpty { return "gaps \(store.gaps)" }
+
+        store.addGap(SegmentTime(start: 7, end: 7.5))
+        if store.gaps != [SegmentTime(start: 7, end: 7.5)] { return "gaps \(store.gaps)" }
+        return nil
+    }
+
+    private static func gapPlainTextCheck() -> String? {
+        let store = makeGapStore()
+        let expected = "[0:01] You: a\n[0:03] — gap 0:07 —\n[0:11] Speaker 2: b"
+        if store.plainText() != expected { return "plainText \(store.plainText())" }
+        return nil
+    }
+
+    private static func folderNameCheck() -> String? {
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 21
+        components.hour = 9
+        components.minute = 30
+        components.timeZone = TimeZone.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone.current
+        guard let date = calendar.date(from: components) else { return "could not build the test date" }
+        let name = MeetingCodec.folderName(startedAt: date, id4: "ab12")
+        if name != "2026-12-21_0930_ab12" { return "folder name \(name)" }
         return nil
     }
 }

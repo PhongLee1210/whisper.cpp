@@ -49,6 +49,8 @@ enum CaptionEvent: Sendable {
     case partial(Speaker, String, SegmentTime)
     case commit(Speaker, String, SegmentTime)
     case level(Speaker, Float)
+    /// Capture dropped and was restarted inside the same meeting; no audio was heard in this span.
+    case gap(SegmentTime)
     case failed(CaptionEngineError)
 }
 

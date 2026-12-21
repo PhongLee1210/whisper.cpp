@@ -20,6 +20,10 @@ enum DesignTokens {
         static let size: CGFloat = 32
         static let symbolSize: CGFloat = 15
         static let groupSpacing: CGFloat = 4
+        static let pillHeight: CGFloat = 26
+        static let fieldHeight: CGFloat = 30
+        static let fieldRadius: CGFloat = 9
+        static let cardRadius: CGFloat = 16
     }
 
     enum Overlay {

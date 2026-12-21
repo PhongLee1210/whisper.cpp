@@ -21,6 +21,13 @@ final class CaptionStore {
     }
 
     private(set) var status: CaptureStatus = .stopped
+    /// Why this meeting is not being saved to disk, if saving failed; capture keeps running.
+    private(set) var recorderError: String?
+    /// The meeting just saved by the last Stop; nil while a meeting runs.
+    private(set) var lastMeeting: MeetingMeta?
+    /// Editable title for `lastMeeting`, seeded from it on save and
+    /// submitted through `renameLastMeeting(_:)`.
+    var meetingTitleDraft = ""
 
     /// Speaker-attributed transcript for the caption window. Kept after Stop, cleared on the next Start.
     let transcript = TranscriptStore()
@@ -44,15 +51,23 @@ final class CaptionStore {
 
     private let engine: CaptionEngine
     private let defaults: UserDefaults
+    /// Saves the meeting to disk while capture runs.
+    @ObservationIgnored let recorder: MeetingRecorder
+    /// Folder created by this run's `recorder.begin`; the only folder `discardRecording()` ever removes.
+    @ObservationIgnored private var draftFolder: URL?
+    @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var eventContinuation: AsyncStream<CaptionEvent>.Continuation?
 
     init(
         engine: CaptionEngine,
         resolver: SpeakerResolver = ChannelSpeakerResolver(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        recorder: MeetingRecorder = MeetingRecorder()
     ) {
         self.engine = engine
         self.resolver = resolver
         self.defaults = defaults
+        self.recorder = recorder
         self.ui = OverlayUIState(defaults: defaults)
         defaults.register(defaults: [
             Keys.them: true, Keys.me: true, Keys.overlayVisible: true, Keys.overlayLocked: true,
@@ -75,18 +90,37 @@ final class CaptionStore {
     func start() async {
         guard canStart else { return }
         status = .starting
-        transcript.begin(at: HostClock.now())
-        ui.reset()
+        // A capture failure leaves the previous stream open (only stop/shutdown
+        // close it); finish it here so its consumer task can end.
+        await closeEvents()
+        let t0 = HostClock.now()
+        transcript.begin(at: t0)
+        // A fresh meeting draft; a recorder failure only loses the save.
+        recorderError = nil
+        lastMeeting = nil
         do {
-            try await engine.start(sources: enabledSources) { [weak self] event in
-                Task { @MainActor in self?.handle(event) }
+            try recorder.begin(startedAt: Date(), sessionStartHost: t0, model: EngineConfig.modelFileName)
+            draftFolder = recorder.folder
+        } catch {
+            draftFolder = nil
+            recorderFailed(error)
+        }
+        ui.reset()
+        let events = openEvents()
+        do {
+            try await engine.start(sources: enabledSources) { event in
+                events.yield(event)
             }
             status = .running
         } catch let error as CaptionEngineError {
             await engine.stop()
+            await closeEvents()
+            discardRecording()
             apply(error)
         } catch {
             await engine.stop()
+            await closeEvents()
+            discardRecording()
             status = .failed(error.localizedDescription)
         }
     }
@@ -94,18 +128,106 @@ final class CaptionStore {
     func stop() async {
         guard status == .running else { return }
         status = .stopping
+        // stop() flushes the utterance in progress and emits its commit.
         await engine.stop()
+        // All queued events, including the flush commit, are handled here.
+        await closeEvents()
+        // With every event recorded, the meeting on disk can be ended.
+        finishRecording()
         transcript.clearLive()
         status = .stopped
     }
 
     func shutdown() async {
         if status == .running || status == .starting { await engine.stop() }
+        await closeEvents()
+        finishRecording()
         status = .stopped
     }
 
+    /// Ends the current recording and publishes the saved meeting as
+    /// `lastMeeting`; an empty meeting (nothing was said) is discarded.
+    private func finishRecording() {
+        guard recorder.isRecording else { return }
+        recorder.updateParticipants(
+            transcript.participants.map { ParticipantSnapshot(id: $0.id, displayName: $0.displayName) }
+        )
+        if recorder.lineCount == 0 {
+            discardRecording()
+            lastMeeting = nil
+            return
+        }
+        do {
+            try recorder.end(at: Date())
+        } catch {
+            recorderFailed(error)
+        }
+        draftFolder = nil
+        lastMeeting = recorder.meta
+        if let meeting = lastMeeting {
+            meetingTitleDraft = meeting.title
+        }
+    }
+
+    /// Ends the draft meeting and deletes its folder. Only ever removes the
+    /// folder this run's `recorder.begin` created.
+    private func discardRecording() {
+        guard recorder.isRecording else { return }
+        try? recorder.end(at: Date())
+        if let folder = draftFolder, folder == recorder.folder {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        draftFolder = nil
+    }
+
+    /// Marks the meeting saved by the last Stop as kept. No-op without one.
+    func keepLastMeeting() {
+        guard lastMeeting != nil else { return }
+        do {
+            try recorder.keep()
+        } catch {
+            recorderFailed(error)
+        }
+        lastMeeting = recorder.meta
+    }
+
+    /// Renames the meeting saved by the last Stop and marks it kept. No-op
+    /// without one.
+    func renameLastMeeting(_ title: String) {
+        guard lastMeeting != nil else { return }
+        do {
+            try recorder.rename(title)
+        } catch {
+            recorderFailed(error)
+        }
+        lastMeeting = recorder.meta
+    }
+
+    /// Records a failure of the on-disk meeting; capture itself continues.
+    private func recorderFailed(_ error: Error) {
+        recorderError = "Can't save this meeting: \(error.localizedDescription)"
+    }
+
+    /// Opens a single ordered stream delivering engine events to `handle`.
+    private func openEvents() -> AsyncStream<CaptionEvent>.Continuation {
+        let (stream, continuation) = AsyncStream.makeStream(of: CaptionEvent.self)
+        eventContinuation = continuation
+        eventTask = Task { @MainActor [weak self] in
+            for await event in stream { self?.handle(event) }
+        }
+        return continuation
+    }
+
+    /// Finishes the stream and waits until every queued event is handled.
+    private func closeEvents() async {
+        eventContinuation?.finish()
+        eventContinuation = nil
+        await eventTask?.value
+        eventTask = nil
+    }
+
     private func handle(_ event: CaptionEvent) {
-        guard status == .running else { return }
+        guard status == .running || status == .stopping else { return }
         switch event {
         case let .partial(speaker, text, segment):
             let who = resolver.resolve(speaker, segment: segment)
@@ -115,14 +237,27 @@ final class CaptionStore {
             let who = resolver.resolve(speaker, segment: segment)
             transcript.applyCommit(speaker, text: text, segment: segment, speaker: who)
             transcript.syncRoster(resolver.roster)
+            do {
+                try recorder.appendSegment(segment, channel: speaker, speakerId: who.id, text: text)
+            } catch {
+                recorderFailed(error)
+            }
         case .activity:
             break
+        case let .gap(span):
+            transcript.addGap(span)
+            do {
+                try recorder.appendGap(start: span.start, end: span.end)
+            } catch {
+                recorderFailed(error)
+            }
         case let .level(speaker, level):
             let id = speaker == .me ? ParticipantIDs.you : resolver.activeRemote?.id
             if let id { transcript.applyLevel(level, for: id) }
         case let .failed(error):
             transcript.clearLive()
             apply(error)
+            finishRecording()
         }
     }
 

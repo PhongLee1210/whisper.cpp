@@ -32,6 +32,8 @@ It transcribes both locally with whisper.cpp and shows the result in a floating 
 - **Filter and search.** Click an avatar to show only that person's turns. Search filters turns by text. Copy puts the transcript on the clipboard as `[m:ss] Name: text`.
 - **Lock and unlock.** Unlocked, you can drag the window by its header. Locked, it ignores all clicks so it never gets in the way of the meeting.
 - **Accessibility.** VoiceOver announces final turns only, never text that is still changing. Icon buttons have labels. Text contrast is at least 4.5:1.
+- **Saved meetings.** Every meeting is written to `~/Documents/Meetings` while it runs, so a crash or force-quit loses at most the line being transcribed. After Stop, the popover offers a title field and **Keep**. The **Meetings** window lists past meetings by day: open one to read it, rename it, copy it as Markdown, reveal it in Finder, or delete it. Drafts are deleted after 7 days; kept meetings stay until you delete them.
+- **Capture recovery.** If system audio capture stops (sleep, output device change), the app restarts it after 1, 2 and 5 s and marks the missing span as a gap row in the transcript.
 - **Look.** Liquid Glass on macOS 26, with an `NSVisualEffectView` fallback on macOS 15.
 
 ## Status
@@ -40,6 +42,7 @@ It transcribes both locally with whisper.cpp and shows the result in a floating 
 |---|---|
 | Local transcription of system audio and microphone (Metal GPU) | Works |
 | Speaker window: Log and Compact modes, filter, search, copy, lock | Works |
+| Saved meetings, Meetings window, Markdown copy, 7-day draft retention | Works; force-quit, sleep and device-switch recovery not yet checked by hand |
 | "You" for the microphone, "Speaker 2" for all system audio | Works |
 | **Names for remote speakers, read from the Teams meeting window** | **Prototype**: `--probe-speaker` only, not wired into the app yet |
 
@@ -118,8 +121,31 @@ Source layout:
 | `Sources/LiveCaption/Engine` | Audio capture, utterance buffering, whisper calls |
 | `Sources/LiveCaption/Engine/SpeakerVision` | Meeting window capture, active-ring detection, name OCR (prototype) |
 | `Sources/LiveCaption/Core` | Models, `TranscriptStore`, `SpeakerResolver`, participant layout rules, self-tests |
-| `Sources/LiveCaption/UI` | Menu bar popover, overlay panel, `UI/Speaker/` views |
+| `Sources/LiveCaption/Coach` | Reply coach agents, phrase catalog, `--coach-file` harness, self-tests |
+| `Sources/LiveCaption/UI` | Menu bar popover, overlay panel, `UI/Speaker/` views, `UI/Coach/` panel + hotkey |
 | `docs/` | UI spec (`DESIGN.md`, `GlassCompact.dc.html`) and README images |
+
+## Reply coach (⌃⌥K)
+
+After a long presentation, press **⌃⌥K** to get help *structuring* your reply. Press again (or ✕) to close. The coach never writes the answer: every suggestion is a sentence stem with "…" left for your own words.
+
+```
+transcript ─► Listener ─► Analyst ──► Planner ─┐
+                     └──► Rephraser ───────────┴─► Guard ─► card
+```
+
+| Agent | Kind | Job |
+|---|---|---|
+| Listener (`CoachContext`) | rules | The others' talk since you last spoke (or before your last turn), trimmed to ~2,400 chars |
+| Analyst | on-device model + rules | Their question, key points, options named, and the answer shape (opinion, explain, compare, decide, status, clarify) |
+| Planner | rules | 3–4 step outline for the shape, two stems per step from `Coach/PhrasePatterns.swift` |
+| Rephraser | on-device model + rules | 3 short openings to say your own last turn again; or stems to restate their question |
+| Guard | rules | Keeps openings ≤ 8 words with one slot, rejects finished sentences, drops points whose words weren't said |
+
+- Model: Apple's on-device FoundationModels (macOS 26+, Apple Intelligence on). Nothing leaves the Mac. Without it, the rule-based card still works.
+- The rules card shows at once; the model refines it in about 2–7 s.
+- Phrase stems follow pattern titles from basicenglishspeaking.com's "100 common phrases and sentence patterns" list; all example sentences are original.
+- Try it without a meeting: `.build/debug/LiveCaption --coach-file scripts/fixtures/coach/long-presentation.txt` (add `--rules` to skip the model).
 
 ## Developer commands
 
@@ -129,6 +155,12 @@ swift build                                                    # debug build
 mkdir -p /tmp/lc && .build/debug/LiveCaption --snapshot /tmp/lc   # render the UI to PNGs
 LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
   .build/debug/LiveCaption --transcribe-file ../../samples/jfk.wav   # transcribe a file, no permissions needed
+LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
+  .build/debug/LiveCaption --transcribe-file clip.wav --realtime > run.jsonl   # feed the file through the live pipeline at 1x speed
+python3 scripts/compare-transcript.py run.jsonl ref.txt         # coverage, duplicates, out-of-order vs. a reference text
+LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
+  .build/debug/LiveCaption --e2e-meeting clip.wav /tmp/e2e        # file -> engine -> saved meeting -> Meetings window PNGs, E2E PASS/FAIL
+.build/debug/LiveCaption --coach-file scripts/fixtures/coach/me-rambled.txt  # reply coach on a text transcript
 .build/debug/LiveCaption --probe-speaker --list                # list meeting windows
 .build/debug/LiveCaption --probe-speaker --seconds 60          # print the detected active speaker every 0.5 s
 open build/LiveCaption.app --args --autostart                  # launch and start captions at once
@@ -139,7 +171,8 @@ Without Xcode, the SwiftUI macros `@State`, `#Preview` and `@Entry` don't compil
 ## Privacy
 
 - Audio is transcribed on the device. Nothing is uploaded.
-- The transcript is kept in memory only and is cleared when captions start again.
+- Meeting transcripts (text only, never audio) are saved under `~/Documents/Meetings`. Drafts are deleted after 7 days. Delete any meeting from the Meetings window.
+- The reply coach runs Apple's on-device model; the transcript is not sent anywhere.
 - The speaker probe reads meeting window pixels in memory. It writes frames to disk only with `--dump`, which is meant for calibration.
 
 ## AI disclosure

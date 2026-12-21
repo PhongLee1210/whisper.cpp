@@ -13,6 +13,14 @@ enum Entry {
             Task { @MainActor in await Snapshot.run(dir: dir) }
             NSApplication.shared.run()
         }
+        if let i = args.firstIndex(of: "--e2e-meeting"), i + 2 < args.count {
+            let wav = args[i + 1], dir = args[i + 2]
+            Task { @MainActor in await MeetingE2E.run(wav: wav, dir: dir) }
+            NSApplication.shared.run()
+        }
+        if let i = args.firstIndex(of: "--coach-file"), i + 1 < args.count {
+            CoachCLI.run(path: args[i + 1])
+        }
         if let i = args.firstIndex(of: "--probe-speaker") {
             SpeakerProbeCLI.run(arguments: Array(args[(i + 1)...]))
         }

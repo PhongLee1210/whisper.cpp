@@ -4,7 +4,7 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
-final class AudioCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class AudioCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, AudioSource, @unchecked Sendable {
     typealias SampleHandler = @Sendable (Speaker, [Float], HostSeconds) -> Void
     typealias FailureHandler = @Sendable (Error) -> Void
 

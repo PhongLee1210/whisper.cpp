@@ -9,6 +9,7 @@ enum SelfTest {
         passed = EngineSelfTest.run() && passed
         passed = CoreSelfTest.run() && passed
         passed = VisionSelfTest.run() && passed
+        passed = CoachSelfTest.run() && passed
         print(passed ? "SELFTEST PASS" : "SELFTEST FAIL")
         fflush(stdout)
         exit(passed ? 0 : 1)

@@ -10,6 +10,7 @@ enum EngineConfig {
     static let maxUtteranceMs = 5000
     static let keepMs = 200
     static let silenceCommitMs = 700
+    static let pendingCapMs = 10_000
     static let voiceRMSThreshold: Float = 0.02
     static let micVoiceRMSThreshold: Float = 0.008
 
@@ -19,6 +20,8 @@ enum EngineConfig {
 
     static let noAudioTimeout = Duration.seconds(3)
     static let statsLogInterval = Duration.seconds(5)
+    /// Backoff before each attempt to bring a dead capture back, in order.
+    static let restartDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(5)]
     static let sampleRate = 16_000
     static let threads = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount))
 
@@ -34,6 +37,7 @@ enum EngineConfig {
     static var maxUtteranceSamples: Int { samples(forMs: maxUtteranceMs) }
     static var keepSamples: Int { samples(forMs: keepMs) }
     static var silenceCommitSamples: Int { samples(forMs: silenceCommitMs) }
+    static var pendingCapSamples: Int { samples(forMs: pendingCapMs) }
 
     static func resolveModelPath(
         environment: [String: String] = ProcessInfo.processInfo.environment,

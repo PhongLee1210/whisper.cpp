@@ -15,7 +15,7 @@ struct SpeakerLogView: View {
                 .padding(.bottom, 10)
             NowSpeakingStrip(store: store)
             if let id = store.ui.filter { filterBar(id) }
-            TranscriptList(store: store)
+            TranscriptList(transcript: store.transcript, ui: store.ui)
                 .frame(maxHeight: .infinity)
             footer
         }

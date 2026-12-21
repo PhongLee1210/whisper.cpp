@@ -1,0 +1,7 @@
+Anna: Thanks everyone for joining. I want to walk through the Q3 numbers for the mobile app before we decide on next quarter.
+Anna: Daily active users grew twelve percent, mostly from the new onboarding flow we shipped in July.
+Anna: But retention after thirty days is flat, and support tickets about sync errors doubled since August.
+Anna: The main problem is the sync service. It was built for ten thousand users and we now have about sixty thousand.
+Anna: We have two options. We can patch the current service, which costs about three weeks, or rebuild it on the new queue, which is closer to two months.
+Anna: Patching is cheaper now, but the rebuild fixes the scaling risk for next year. Marketing also wants the offline mode, which needs the rebuild anyway.
+Anna: So I need a recommendation from the platform side. Should we patch now or go with the rebuild?

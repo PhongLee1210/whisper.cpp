@@ -4,6 +4,8 @@ import SwiftUI
 struct ControlPopoverView: View {
     var store: CaptionStore
 
+    @Environment(\.openWindow) private var openWindow
+
     @AppStorage(CaptionAppearance.fontSizeKey)
     private var fontSize = CaptionAppearance.defaultFontSize
     @AppStorage(CaptionAppearance.backgroundOpacityKey)
@@ -241,6 +243,72 @@ struct ControlPopoverView: View {
         default:
             EmptyView()
         }
+
+        if !store.isRunning && !store.isBusy, let meeting = store.lastMeeting {
+            savedMeetingRow(meeting)
+        }
+
+        if let error = store.recorderError {
+            failureMessage(error)
+        }
+    }
+
+    /// The meeting saved by the last Stop, as a small card: what was saved,
+    /// its editable title, and the keep / browse actions. Cleared by the next
+    /// Start.
+    private func savedMeetingRow(_ meeting: MeetingMeta) -> some View {
+        @Bindable var store = store
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.Control.cardRadius, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: meeting.kept ? "star.fill" : "doc.text")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(meeting.kept ? AnyShapeStyle(Color.yellow) : AnyShapeStyle(.secondary))
+                Text(savedMeetingSummary(meeting))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+
+            GlassTextField(placeholder: "Meeting title", text: $store.meetingTitleDraft) {
+                store.renameLastMeeting(store.meetingTitleDraft)
+            }
+            .accessibilityLabel("Meeting title")
+
+            HStack(spacing: DesignTokens.Spacing.xs) {
+                Button {
+                    store.keepLastMeeting()
+                } label: {
+                    Label(meeting.kept ? "Kept" : "Keep", systemImage: meeting.kept ? "star.fill" : "star")
+                }
+                .buttonStyle(GlassPillButtonStyle(prominent: !meeting.kept))
+                .disabled(meeting.kept)
+                .help(meeting.kept ? "This meeting is kept" : "Keep this meeting; drafts are deleted after 7 days")
+
+                Button {
+                    openWindow(id: "meetings")
+                } label: {
+                    Label("Meetings", systemImage: "rectangle.stack")
+                }
+                .buttonStyle(GlassPillButtonStyle())
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(DesignTokens.Spacing.s)
+        .background(shape.fill(Color.primary.opacity(0.04)))
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.07)))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "Saved draft · 3 min" / "Kept · 3 min"; whole minutes, "<1" under a
+    /// minute, never negative.
+    private func savedMeetingSummary(_ meeting: MeetingMeta) -> String {
+        let end = meeting.endedAt ?? meeting.startedAt
+        let seconds = max(0, end.timeIntervalSince(meeting.startedAt))
+        let minutes = seconds < 60 ? "<1" : "\(Int(seconds / 60))"
+        return "\(meeting.kept ? "Kept" : "Saved draft") · \(minutes) min"
     }
 
     private func permissionMessage(_ kind: PermissionKind) -> some View {
@@ -259,8 +327,7 @@ struct ControlPopoverView: View {
             Button("Open System Settings") {
                 NSWorkspace.shared.open(kind.settingsURL)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(GlassPillButtonStyle())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
