@@ -49,11 +49,11 @@ enum Snapshot {
     /// toolbar are drawn too. The window is fully transparent (alpha 0), so it
     /// never appears on screen; this draws the window's own views and does not
     /// capture the screen.
-    static func windowPNG<V: View>(_ view: V, _ path: String, size: NSSize = NSSize(width: 1000, height: 620)) async {
+    static func windowPNG<V: View>(_ view: V, _ path: String, size: NSSize = NSSize(width: 1000, height: 620), dark: Bool = false) async {
         NSApplication.shared.setActivationPolicy(.accessory)  // harness only: no Dock icon
         let controller = NSHostingController(
             rootView: view
-                .environment(\.colorScheme, .light)
+                .environment(\.colorScheme, dark ? .dark : .light)
                 .environment(\.forcesGlassFallback, true)
                 .defaultAppStorage(Snapshot.defaults)
         )
@@ -61,7 +61,7 @@ enum Snapshot {
         let window = NSWindow(contentViewController: controller)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.title = "Meetings"
-        window.appearance = NSAppearance(named: .aqua)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.alphaValue = 0
         window.setContentSize(size)
         window.orderFront(nil)
@@ -224,6 +224,7 @@ enum Snapshot {
         try? await Task.sleep(for: .milliseconds(100))
         await store.stop()
         popoverPNG("popover-saved.png")
+        popoverPNG("popover-saved-dark.png", dark: true)
         await MeetingsSnapshot.render(dir: dir)
 
         try? FileManager.default.removeItem(at: meetingsRoot)

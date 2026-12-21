@@ -15,8 +15,10 @@ struct SpeakerAvatar: View {
     /// Ring color drawn just outside the circle; nil for none.
     var ring: Color?
 
+    @Environment(\.transcriptPalette) private var palette
+
     var body: some View {
-        let color = SpeakerTokens.color(participant)
+        let color = palette.color(participant)
         Text(participant?.initials ?? "?")
             .font(.system(size: size >= SpeakerTokens.avatar ? 10 : 8, weight: .bold))
             .tracking(0.2)
@@ -26,7 +28,7 @@ struct SpeakerAvatar: View {
             .frame(width: size, height: size)
             .background(Circle().fill(fill(color)))
             // Opaque base so overlapping avatars in the stack don't show through each other.
-            .background(Circle().fill(SpeakerTokens.surface))
+            .background(Circle().fill(palette.avatarBase))
             .overlay(
                 Circle()
                     .strokeBorder(ring ?? .clear, lineWidth: SpeakerTokens.ring)
@@ -42,7 +44,7 @@ struct SpeakerAvatar: View {
     }
 
     private func foreground(_ color: Color) -> Color {
-        if case .stack(true) = style { return SpeakerTokens.surface }
+        if case .stack(true) = style { return palette.avatarBase }
         return color
     }
 }

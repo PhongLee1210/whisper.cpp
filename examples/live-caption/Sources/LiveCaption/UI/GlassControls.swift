@@ -150,3 +150,120 @@ struct GlassIconToggle: View {
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
+
+// MARK: - Text buttons and fields
+
+/// Capsule text button on Liquid Glass, sized for the popover: the macOS 26
+/// look for "Keep", "Meetings" and similar small actions, in place of the
+/// default bordered push button. `prominent` tints the glass with the accent.
+struct GlassPillButtonStyle: ButtonStyle {
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        GlassPillBody(configuration: configuration, prominent: prominent)
+    }
+}
+
+private struct GlassPillBody: View {
+    let configuration: ButtonStyleConfiguration
+    let prominent: Bool
+
+    @StateObject private var hover = ButtonHoverState()
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.forcesGlassFallback) private var forcesFallback
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isHovering: Bool { hover.isHovering && isEnabled }
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .labelStyle(.titleAndIcon)
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 12)
+            .frame(height: DesignTokens.Control.pillHeight)
+            .background(Capsule().fill(Color.primary.opacity(prominent ? 0 : highlight)))
+            .contentShape(Capsule())
+            .modifier(PillBackground(prominent: prominent, isEnabled: isEnabled, forcesFallback: forcesFallback))
+            .brightness(prominent && isHovering && !configuration.isPressed ? 0.08 : 0)
+            .opacity(configuration.isPressed ? 0.7 : (isEnabled ? 1 : 0.45))
+            .onHover { hover.isHovering = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+    }
+
+    private var highlight: Double {
+        guard isHovering else { return 0 }
+        return configuration.isPressed ? 0.12 : 0.06
+    }
+}
+
+private struct PillBackground: ViewModifier {
+    let prominent: Bool
+    let isEnabled: Bool
+    let forcesFallback: Bool
+
+    private var tint: Color { isEnabled ? DesignTokens.Popover.accent : .gray }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), !forcesFallback {
+            content.glassEffect(
+                prominent ? .regular.tint(tint).interactive() : .regular.interactive(),
+                in: .capsule
+            )
+        } else if prominent {
+            content.background(Capsule().fill(tint))
+        } else {
+            content
+                .background(Capsule().fill(.quaternary))
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+        }
+    }
+}
+
+/// Inline-edit field on a soft rounded well, like the fields in Control
+/// Center and System Settings sheets: no bezel, a pencil hint, and an accent
+/// ring while editing.
+struct GlassTextField: View {
+    let placeholder: String
+    @Binding var text: String
+    var onSubmit: () -> Void = {}
+
+    @FocusState private var focused: Bool
+    @Environment(\.forcesGlassFallback) private var forcesFallback
+
+    private let shape = RoundedRectangle(cornerRadius: DesignTokens.Control.fieldRadius, style: .continuous)
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13, weight: .semibold))
+                .focused($focused)
+                // Return ends editing; the focus change below commits once.
+                .onSubmit { focused = false }
+            Image(systemName: "pencil")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.tertiary)
+                .opacity(focused ? 0 : 1)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: DesignTokens.Control.fieldHeight)
+        .background(shape.fill(Color.primary.opacity(focused ? 0.03 : 0.05)))
+        .overlay(
+            shape.strokeBorder(
+                focused ? DesignTokens.Popover.accent.opacity(0.7) : Color.primary.opacity(0.08),
+                lineWidth: focused ? 1.5 : 1
+            )
+        )
+        .contentShape(shape)
+        .onTapGesture { focused = true }
+        .onChange(of: focused) { _, isFocused in
+            // Return or clicking away commits.
+            if !isFocused { onSubmit() }
+        }
+    }
+}

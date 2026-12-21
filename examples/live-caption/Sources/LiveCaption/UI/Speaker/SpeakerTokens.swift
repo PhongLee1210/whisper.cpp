@@ -61,3 +61,79 @@ struct LiveDot: View {
             .accessibilityHidden(true)
     }
 }
+
+/// Colors a transcript is drawn with. The floating overlay keeps its fixed dark
+/// surface (`.overlay`); a transcript inside an ordinary window follows the
+/// system appearance (`.document`), so the Meetings window reads as one surface
+/// in both light and dark mode.
+enum TranscriptPalette {
+    case overlay
+    case document
+
+    var text: Color {
+        switch self {
+        case .overlay: SpeakerTokens.text
+        case .document: Color(nsColor: .labelColor)
+        }
+    }
+
+    var secondary: Color {
+        switch self {
+        case .overlay: SpeakerTokens.secondary
+        case .document: Color(nsColor: .secondaryLabelColor)
+        }
+    }
+
+    var tertiary: Color {
+        switch self {
+        case .overlay: SpeakerTokens.tertiary
+        case .document: Color(nsColor: .secondaryLabelColor)
+        }
+    }
+
+    var hairline: Color {
+        switch self {
+        case .overlay: SpeakerTokens.hairline
+        case .document: Color(nsColor: .separatorColor).opacity(0.6)
+        }
+    }
+
+    /// Opaque disc behind avatar tints.
+    var avatarBase: Color {
+        switch self {
+        case .overlay: SpeakerTokens.surface
+        case .document: Color(nsColor: .textBackgroundColor)
+        }
+    }
+
+    /// The speaker's color. The overlay palette is tuned for a dark surface; in
+    /// light appearance the document palette swaps in darker shades of the same
+    /// hues so names keep 4.5:1 contrast on white.
+    func color(_ participant: Participant?) -> Color {
+        guard let participant else { return secondary }
+        switch self {
+        case .overlay:
+            return SpeakerTokens.color(participant)
+        case .document:
+            let i = participant.colorIndex % SpeakerPalette.hex.count
+            return Color.dynamic(light: Self.lightHex[i % Self.lightHex.count], dark: SpeakerPalette.hex[i])
+        }
+    }
+
+    /// Light-appearance shades of `SpeakerPalette.hex`, index for index.
+    private static let lightHex: [UInt32] = [
+        0x0F7A62, 0x1A6FC2, 0xA35400, 0x7A45C8, 0xC0336A,
+        0x7A6A00, 0x2E7D32, 0xB2461B, 0x1C6E9E, 0x86602F,
+    ]
+}
+
+private struct TranscriptPaletteKey: EnvironmentKey {
+    static let defaultValue = TranscriptPalette.overlay
+}
+
+extension EnvironmentValues {
+    var transcriptPalette: TranscriptPalette {
+        get { self[TranscriptPaletteKey.self] }
+        set { self[TranscriptPaletteKey.self] = newValue }
+    }
+}

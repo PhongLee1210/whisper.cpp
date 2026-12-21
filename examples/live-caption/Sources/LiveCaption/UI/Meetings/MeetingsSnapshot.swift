@@ -153,6 +153,7 @@ enum MeetingsSnapshot {
         )
 
         await Snapshot.windowPNG(MeetingsView(model: model, store: store), "\(dir)/meetings.png")
+        await Snapshot.windowPNG(MeetingsView(model: model, store: store), "\(dir)/meetings-dark.png", dark: true)
     }
 
     /// `<root>/<meta.id>/meta.json` and `segments.jsonl`, the layout

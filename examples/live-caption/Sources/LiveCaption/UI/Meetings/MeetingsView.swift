@@ -282,12 +282,12 @@ struct MeetingDetail: View {
         .padding(.bottom, 12)
     }
 
-    /// The transcript on the dark surface its rows are styled for.
+    /// The transcript on the window's own background, in the system
+    /// appearance, so header and transcript read as one surface in light and
+    /// dark mode. The floating overlay keeps its dark palette.
     private func transcriptCard(_ transcript: TranscriptStore, isLive: Bool) -> some View {
         TranscriptList(transcript: transcript, ui: model.ui, isLive: isLive)
-            .background(SpeakerTokens.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .environment(\.transcriptPalette, .document)
+            .padding(.horizontal, 6)
     }
 }

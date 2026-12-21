@@ -10,6 +10,7 @@ struct TranscriptList: View {
 
     @AppStorage(CaptionAppearance.fontSizeKey)
     private var fontSize = CaptionAppearance.defaultFontSize
+    @Environment(\.transcriptPalette) private var palette
 
     private static let bottomTolerance: CGFloat = 24
     private static let bottomID = "transcript-bottom"
@@ -60,7 +61,7 @@ struct TranscriptList: View {
                         Label("Jump to live", systemImage: "arrow.down")
                             .font(.system(size: 11, weight: .semibold))
                     }
-                    .buttonStyle(ChipButtonStyle(size: 26, wide: true))
+                    .modifier(JumpChipStyle(palette: palette))
                     .padding(.bottom, 8)
                     .accessibilityLabel("Jump to live captions")
                 }
@@ -82,7 +83,7 @@ struct TranscriptList: View {
         if let message {
             Text(message)
                 .font(.system(size: 13))
-                .foregroundStyle(SpeakerTokens.secondary)
+                .foregroundStyle(palette.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
         }
@@ -107,13 +108,15 @@ struct GapRow: View {
     let duration: Double
     let time: String
 
+    @Environment(\.transcriptPalette) private var palette
+
     var body: some View {
         HStack(spacing: 8) {
-            Rectangle().fill(SpeakerTokens.hairline).frame(height: 1)
+            Rectangle().fill(palette.hairline).frame(height: 1)
             Text("gap \(Self.durationLabel(duration))")
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(SpeakerTokens.tertiary)
-            Rectangle().fill(SpeakerTokens.hairline).frame(height: 1)
+                .foregroundStyle(palette.tertiary)
+            Rectangle().fill(palette.hairline).frame(height: 1)
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .ignore)
@@ -142,6 +145,7 @@ struct TurnRow: View {
     var showsDivider = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.transcriptPalette) private var palette
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -151,17 +155,17 @@ struct TurnRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(participant?.displayName ?? "Speaker")
                         .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(SpeakerTokens.color(participant))
+                        .foregroundStyle(palette.color(participant))
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Text(time)
                         .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(SpeakerTokens.tertiary)
+                        .foregroundStyle(palette.tertiary)
                 }
                 captionText
                     .font(.system(size: fontSize))
                     .lineSpacing(fontSize * 0.2)
-                    .foregroundStyle(SpeakerTokens.text)
+                    .foregroundStyle(palette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -169,7 +173,7 @@ struct TurnRow: View {
         .padding(.vertical, 8)
         .overlay(alignment: .bottom) {
             if showsDivider {
-                Rectangle().fill(SpeakerTokens.hairline).frame(height: 1)
+                Rectangle().fill(palette.hairline).frame(height: 1)
             }
         }
         .id(row.id)
@@ -183,10 +187,24 @@ struct TurnRow: View {
         if row.isLive {
             TimelineView(.periodic(from: .now, by: 0.5)) { context in
                 let on = reduceMotion || Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
-                Text("\(row.finalText)\(separator)\(Text(row.interimText).foregroundStyle(SpeakerTokens.text.opacity(0.55)))\(Text("|").foregroundStyle(SpeakerTokens.text.opacity(on ? 0.8 : 0)))")
+                Text("\(row.finalText)\(separator)\(Text(row.interimText).foregroundStyle(palette.text.opacity(0.55)))\(Text("|").foregroundStyle(palette.text.opacity(on ? 0.8 : 0)))")
             }
         } else {
             Text(row.finalText)
+        }
+    }
+}
+
+/// "Jump to live": the overlay's chip on the dark surface, a glass pill in a window.
+private struct JumpChipStyle: ViewModifier {
+    let palette: TranscriptPalette
+
+    func body(content: Content) -> some View {
+        switch palette {
+        case .overlay:
+            content.buttonStyle(ChipButtonStyle(size: 26, wide: true))
+        case .document:
+            content.buttonStyle(GlassPillButtonStyle())
         }
     }
 }
