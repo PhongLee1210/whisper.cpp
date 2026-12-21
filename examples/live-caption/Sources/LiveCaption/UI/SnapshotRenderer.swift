@@ -125,6 +125,25 @@ enum Snapshot {
         }
     }
 
+    /// Coach card over a short decision talk, rules only (no model in snapshots).
+    static func coachSnapshot(dir: String) {
+        let transcript = TranscriptStore()
+        transcript.begin(at: 0)
+        let anna = RosterEntry(id: "remote-anna", displayName: "Anna")
+        let lines = [
+            "The main problem is the sync service. It was built for ten thousand users and we now have sixty thousand.",
+            "We can patch the current service, about three weeks, or rebuild it on the new queue, about two months.",
+            "So I need a recommendation from the platform side. Should we patch now or go with the rebuild?",
+        ]
+        for (index, line) in lines.enumerated() {
+            let start = Double(index) * 20
+            transcript.applyCommit(.them, text: line, segment: SegmentTime(start: start, end: start + 18), speaker: anna)
+        }
+        let coach = CoachState(transcript: transcript, modelFactory: { .failure(.message("snapshot")) })
+        coach.refresh()
+        png(CoachCardView(coach: coach, hotKeyLabel: "⌃⌥K"), NSSize(width: CoachCardView.width, height: 200), "\(dir)/coach-card.png", dark: true)
+    }
+
     static func run(dir: String) async {
         _ = NSApplication.shared
         let d = defaults
@@ -153,6 +172,7 @@ enum Snapshot {
         store.themEnabled = false; store.meEnabled = false
         await store.stop()
         popoverPNG("popover-nosource.png")
+        coachSnapshot(dir: dir)
         exit(0)
     }
 }

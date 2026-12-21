@@ -13,6 +13,9 @@ enum Entry {
             Task { @MainActor in await Snapshot.run(dir: dir) }
             NSApplication.shared.run()
         }
+        if let i = args.firstIndex(of: "--coach-file"), i + 1 < args.count {
+            CoachCLI.run(path: args[i + 1])
+        }
         if let i = args.firstIndex(of: "--probe-speaker") {
             SpeakerProbeCLI.run(arguments: Array(args[(i + 1)...]))
         }

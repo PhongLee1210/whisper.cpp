@@ -118,8 +118,31 @@ Source layout:
 | `Sources/LiveCaption/Engine` | Audio capture, utterance buffering, whisper calls |
 | `Sources/LiveCaption/Engine/SpeakerVision` | Meeting window capture, active-ring detection, name OCR (prototype) |
 | `Sources/LiveCaption/Core` | Models, `TranscriptStore`, `SpeakerResolver`, participant layout rules, self-tests |
-| `Sources/LiveCaption/UI` | Menu bar popover, overlay panel, `UI/Speaker/` views |
+| `Sources/LiveCaption/Coach` | Reply coach agents, phrase catalog, `--coach-file` harness, self-tests |
+| `Sources/LiveCaption/UI` | Menu bar popover, overlay panel, `UI/Speaker/` views, `UI/Coach/` panel + hotkey |
 | `docs/` | UI spec (`DESIGN.md`, `GlassCompact.dc.html`) and README images |
+
+## Reply coach (⌃⌥K)
+
+After a long presentation, press **⌃⌥K** to get help *structuring* your reply. Press again (or ✕) to close. The coach never writes the answer: every suggestion is a sentence stem with "…" left for your own words.
+
+```
+transcript ─► Listener ─► Analyst ──► Planner ─┐
+                     └──► Rephraser ───────────┴─► Guard ─► card
+```
+
+| Agent | Kind | Job |
+|---|---|---|
+| Listener (`CoachContext`) | rules | The others' talk since you last spoke (or before your last turn), trimmed to ~2,400 chars |
+| Analyst | on-device model + rules | Their question, key points, options named, and the answer shape (opinion, explain, compare, decide, status, clarify) |
+| Planner | rules | 3–4 step outline for the shape, two stems per step from `Coach/PhrasePatterns.swift` |
+| Rephraser | on-device model + rules | 3 short openings to say your own last turn again; or stems to restate their question |
+| Guard | rules | Keeps openings ≤ 8 words with one slot, rejects finished sentences, drops points whose words weren't said |
+
+- Model: Apple's on-device FoundationModels (macOS 26+, Apple Intelligence on). Nothing leaves the Mac. Without it, the rule-based card still works.
+- The rules card shows at once; the model refines it in about 2–7 s.
+- Phrase stems follow pattern titles from basicenglishspeaking.com's "100 common phrases and sentence patterns" list; all example sentences are original.
+- Try it without a meeting: `.build/debug/LiveCaption --coach-file scripts/fixtures/coach/long-presentation.txt` (add `--rules` to skip the model).
 
 ## Developer commands
 
@@ -129,6 +152,7 @@ swift build                                                    # debug build
 mkdir -p /tmp/lc && .build/debug/LiveCaption --snapshot /tmp/lc   # render the UI to PNGs
 LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
   .build/debug/LiveCaption --transcribe-file ../../samples/jfk.wav   # transcribe a file, no permissions needed
+.build/debug/LiveCaption --coach-file scripts/fixtures/coach/me-rambled.txt  # reply coach on a text transcript
 .build/debug/LiveCaption --probe-speaker --list                # list meeting windows
 .build/debug/LiveCaption --probe-speaker --seconds 60          # print the detected active speaker every 0.5 s
 open build/LiveCaption.app --args --autostart                  # launch and start captions at once
@@ -140,6 +164,7 @@ Without Xcode, the SwiftUI macros `@State`, `#Preview` and `@Entry` don't compil
 
 - Audio is transcribed on the device. Nothing is uploaded.
 - The transcript is kept in memory only and is cleared when captions start again.
+- The reply coach runs Apple's on-device model; the transcript is not sent anywhere.
 - The speaker probe reads meeting window pixels in memory. It writes frames to disk only with `--dump`, which is meant for calibration.
 
 ## AI disclosure

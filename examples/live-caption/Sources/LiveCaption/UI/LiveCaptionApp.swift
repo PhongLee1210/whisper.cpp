@@ -4,11 +4,13 @@ import SwiftUI
 struct LiveCaptionApp: App {
     private let store: CaptionStore
     private let overlayController: OverlayPanelController
+    private let coachController: CoachPanelController
 
     init() {
         let store = CaptionStore(engine: LiveCaptionEngine())
         self.store = store
         overlayController = OverlayPanelController(store: store)
+        coachController = CoachPanelController(coach: CoachState(transcript: store.transcript))
         if CommandLine.arguments.contains("--autostart") {
             Task { await store.start() }
         }
