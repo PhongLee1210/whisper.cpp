@@ -27,6 +27,12 @@ enum Entry {
         if let i = args.firstIndex(of: "--probe-speaker") {
             SpeakerProbeCLI.run(arguments: Array(args[(i + 1)...]))
         }
+        if let i = args.firstIndex(of: "--replay"), i + 1 < args.count {
+            ReplayCLI.run(folderPath: args[i + 1])
+        }
+        if let i = args.firstIndex(of: "--diarize"), i + 1 < args.count {
+            DiarizeCLI.run(folderPath: args[i + 1])
+        }
         if let i = args.firstIndex(of: "--transcribe-file"), i + 1 < args.count {
             FileTranscriptionCLI.run(path: args[i + 1])
         } else {

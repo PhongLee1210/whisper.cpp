@@ -3,10 +3,13 @@ import Foundation
 final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
     private struct State {
         var running = false
+        var paused = false
         var enabled: Set<Speaker> = []
         var buffers: [Speaker: UtteranceBuffer] = [:]
         var pending: [Speaker: PendingAudio] = [:]
         var transcriber: WhisperTranscriber?
+        /// Per-channel Silero VAD; empty when the model is missing (RMS gate).
+        var vad: [Speaker: VoiceDetector] = [:]
         var capture: AudioSource?
         var onEvent: (@Sendable (CaptionEvent) -> Void)?
         var processingTask: Task<Void, Never>?
@@ -23,6 +26,8 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
         var restarting = false
         var restartTask: Task<Void, Never>?
         var makeCapture: (@Sendable () -> AudioSource)?
+        /// Survives start()/stop(); its owner sets and clears it.
+        var audioTap: AudioTap?
     }
 
     private struct LevelStats {
@@ -51,6 +56,19 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
         let transcriber = WhisperTranscriber(modelPath: modelPath)
         guard await transcriber.load() else {
             throw CaptionEngineError.captureFailed("Could not load speech model")
+        }
+
+        var vad: [Speaker: VoiceDetector] = [:]
+        if let vadPath = EngineConfig.resolveVADModelPath() {
+            for speaker in Speaker.allCases {
+                vad[speaker] = VoiceDetector(modelPath: vadPath)
+            }
+        }
+        if vad.count == Speaker.allCases.count {
+            Log.engine.info("voice detection: Silero VAD")
+        } else {
+            vad = [:]
+            Log.engine.error("voice detection: Silero VAD unavailable, using RMS gate")
         }
 
         let onSample: AudioCaptureService.SampleHandler = { [weak self] speaker, samples, time in
@@ -85,9 +103,11 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
             state.buffers = Self.makeBuffers()
             state.pending = [:]
             state.transcriber = transcriber
+            state.vad = vad
             state.capture = capture
             state.onEvent = onEvent
             state.running = true
+            state.paused = false
             let now = ContinuousClock.now
             state.lastSampleAt = Dictionary(uniqueKeysWithValues: sources.map { ($0, now) })
             state.activity = [:]
@@ -150,6 +170,26 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
         }
     }
 
+    func setPaused(_ paused: Bool) async {
+        lock.withLock {
+            guard state.running, state.paused != paused else { return }
+            state.paused = paused
+            if paused {
+                // Flush what was already heard; new samples are dropped.
+                state.commitRequested.formUnion(state.enabled)
+            } else {
+                // The silence while paused is not a dead source.
+                let now = ContinuousClock.now
+                for speaker in state.enabled { state.lastSampleAt[speaker] = now }
+                state.activity = [:]
+            }
+        }
+    }
+
+    func setAudioTap(_ tap: AudioTap?) {
+        lock.withLock { state.audioTap = tap }
+    }
+
     /// Samples dropped by the pending-audio cap per speaker since the last
     /// start(). Not cleared by stop(), so it is readable after a run ends.
     func droppedSampleCounts() -> [Speaker: Int] {
@@ -210,6 +250,7 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
             state.pending = [:]
             state.enabled = []
             state.transcriber = nil
+            state.vad = [:]
             state.onEvent = nil
             state.makeCapture = nil
             return work
@@ -242,9 +283,10 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
         guard !samples.isEmpty else { return }
         let rms = UtteranceBuffer.rms(samples[...])
 
-        let level: CaptionEvent? = lock.withLock {
-            guard state.running, state.enabled.contains(speaker) else { return nil }
+        let (level, tap) = lock.withLock { () -> (CaptionEvent?, AudioTap?) in
+            guard state.running, !state.paused, state.enabled.contains(speaker) else { return (nil, nil) }
             state.lastSampleAt[speaker] = .now
+            let tap = state.audioTap
 
             var pending = state.pending[speaker] ?? PendingAudio()
             let dropped = pending.append(samples, at: time, cap: EngineConfig.pendingCapSamples)
@@ -256,11 +298,13 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
 
             let now = HostClock.now()
             if let last = state.lastLevelAt[speaker], now - last < 0.1 {
-                return nil
+                return (nil, tap)
             }
             state.lastLevelAt[speaker] = now
-            return .level(speaker, rms)
+            return (.level(speaker, rms), tap)
         }
+        // Outside the lock: the tap only hands the chunk to its own queue.
+        tap?(speaker, samples, time)
         if let level {
             emit(level)
         }
@@ -307,15 +351,19 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
                 // No audio arrived this tick. A commit request still flushes
                 // the buffer (capture may have died mid-utterance); without
                 // one the speaker is simply quiet.
-                if lock.withLock({ state.commitRequested.contains(speaker) }) {
+                let (commit, paused) = lock.withLock { (state.commitRequested.contains(speaker), state.paused) }
+                if commit {
                     await decode(speaker: speaker, audio: [], startTime: 0)
-                } else {
+                } else if !paused {
                     reportMissingAudio(speaker)
                 }
                 continue
             }
             recordLevel(speaker, chunk.samples)
-            await decode(speaker: speaker, audio: chunk.samples, startTime: chunk.startTime)
+            // VAD runs here, off the lock; only this loop touches the detectors.
+            let voice: Bool? = lock.withLock { state.vad[speaker] }
+                .map { $0.containsSpeech(chunk.samples) ?? false }
+            await decode(speaker: speaker, audio: chunk.samples, startTime: chunk.startTime, voice: voice)
         }
 
         logStatsIfDue()
@@ -325,8 +373,8 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
     /// and emits the resulting caption. `audio` may be empty: that is the
     /// no-new-audio path a commit request takes so `prepareDecode` flushes
     /// what is already buffered.
-    private func decode(speaker: Speaker, audio: [Float], startTime: HostSeconds) async {
-        let prepared = prepareDecode(speaker: speaker, audio: audio, startTime: startTime)
+    private func decode(speaker: Speaker, audio: [Float], startTime: HostSeconds, voice: Bool? = nil) async {
+        let prepared = prepareDecode(speaker: speaker, audio: audio, startTime: startTime, voice: voice)
         guard let job = prepared.job else {
             setActivity(speaker, prepared.inUtterance ? .speech : .listening)
             return
@@ -413,7 +461,7 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
     }
 
     private func prepareDecode(
-        speaker: Speaker, audio: [Float], startTime: HostSeconds
+        speaker: Speaker, audio: [Float], startTime: HostSeconds, voice: Bool?
     ) -> (job: DecodeJob?, inUtterance: Bool) {
         lock.withLock {
             guard state.running,
@@ -424,7 +472,7 @@ final class LiveCaptionEngine: CaptionEngine, @unchecked Sendable {
 
             buffer.append(audio, at: startTime)
             let commitRequested = state.commitRequested.remove(speaker) != nil
-            let step = commitRequested && !buffer.audio.isEmpty ? buffer.flush() : buffer.step()
+            let step = commitRequested && !buffer.audio.isEmpty ? buffer.flush() : buffer.step(voice: voice)
             let samples = buffer.audio
             state.buffers[speaker] = buffer
 

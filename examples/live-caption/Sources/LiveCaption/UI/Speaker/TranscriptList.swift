@@ -11,6 +11,7 @@ struct TranscriptList: View {
     @AppStorage(CaptionAppearance.fontSizeKey)
     private var fontSize = CaptionAppearance.defaultFontSize
     @Environment(\.transcriptPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let bottomTolerance: CGFloat = 24
     private static let bottomID = "transcript-bottom"
@@ -38,16 +39,27 @@ struct TranscriptList: View {
                 .padding(.vertical, 6)
             }
             .scrollIndicators(.automatic)
-            .defaultScrollAnchor(isLive ? .bottom : nil)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height
-                    >= geometry.contentSize.height - Self.bottomTolerance
-            } action: { _, atBottom in
-                if ui.followLive != atBottom { ui.followLive = atBottom }
-            }
-            .onChange(of: Self.contentSignature(rows)) {
-                guard isLive, ui.followLive else { return }
-                proxy.scrollTo(Self.bottomID, anchor: .bottom)
+            // Not `.sizeChanges`: that snaps to the bottom and skips the animation below.
+            .defaultScrollAnchor(isLive ? .bottom : nil, for: .initialOffset)
+            .defaultScrollAnchor(isLive ? .bottom : nil, for: .alignment)
+            .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+                ScrollMetrics(offset: geometry.contentOffset.y,
+                              contentHeight: geometry.contentSize.height,
+                              containerHeight: geometry.containerSize.height)
+            } action: { old, new in
+                let resized = old.contentHeight != new.contentHeight
+                    || old.containerHeight != new.containerHeight
+                // Only an upward scroll stops following. New text also leaves the view
+                // short of the bottom, and must not.
+                if new.offset + new.containerHeight >= new.contentHeight - Self.bottomTolerance {
+                    if !ui.followLive { ui.followLive = true }
+                } else if !resized && new.offset < old.offset {
+                    if ui.followLive { ui.followLive = false }
+                }
+                guard resized, isLive, ui.followLive else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                    proxy.scrollTo(Self.bottomID, anchor: .bottom)
+                }
             }
             .onChange(of: transcript.turns.last?.id) { _, newID in
                 if isLive { announceFinalTurn(newID) }
@@ -89,18 +101,18 @@ struct TranscriptList: View {
         }
     }
 
-    /// Changes whenever a row is added or the last row's text grows.
-    private static func contentSignature(_ rows: [TranscriptRow]) -> String {
-        guard let last = rows.last else { return "" }
-        return "\(rows.count)-\(last.id)-\(last.finalText.count)-\(last.interimText.count)"
-    }
-
     /// VoiceOver reads new final turns only, never interim text.
     private func announceFinalTurn(_ id: UUID?) {
         guard let id, let turn = transcript.turns.first(where: { $0.id == id }) else { return }
         let name = transcript.participant(turn.speakerId)?.displayName ?? "Speaker"
         AccessibilityNotification.Announcement("\(name): \(turn.finalText)").post()
     }
+}
+
+private struct ScrollMetrics: Equatable {
+    let offset: CGFloat
+    let contentHeight: CGFloat
+    let containerHeight: CGFloat
 }
 
 /// Centered `── gap m:ss ──` divider marking a stretch where capture dropped.

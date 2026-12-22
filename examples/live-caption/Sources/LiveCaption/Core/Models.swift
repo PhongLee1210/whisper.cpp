@@ -58,5 +58,20 @@ protocol CaptionEngine: AnyObject, Sendable {
     func start(sources: Set<Speaker>, onEvent: @escaping @Sendable (CaptionEvent) -> Void) async throws
     func setSource(_ speaker: Speaker, enabled: Bool) async
     func requestCommit(_ speaker: Speaker) async
+    /// Paused: incoming audio is dropped and the utterance in progress is
+    /// flushed; capture and the model stay up so resuming is instant.
+    func setPaused(_ paused: Bool) async
+    /// Receives every 16 kHz mono chunk exactly as it is queued for whisper
+    /// (running, not paused, channel enabled), stamped with its host time.
+    /// Called on the capture thread, so it must not block. nil removes it.
+    func setAudioTap(_ tap: AudioTap?)
     func stop() async
+}
+
+/// See `CaptionEngine.setAudioTap(_:)`.
+typealias AudioTap = @Sendable (Speaker, [Float], HostSeconds) -> Void
+
+extension CaptionEngine {
+    func setPaused(_ paused: Bool) async {}
+    func setAudioTap(_ tap: AudioTap?) {}
 }

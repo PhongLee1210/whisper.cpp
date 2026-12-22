@@ -28,7 +28,11 @@ struct MeetingsView: View {
         } message: {
             Text("The transcript is removed from disk.")
         }
-        .onAppear { model.refresh() }
+        .onAppear {
+            model.refresh()
+            // Also covers the window SwiftUI restores at launch.
+            NSApp.activate()
+        }
         .onChange(of: store.isRunning) { _, _ in
             // A new recording is pinned; it leaves the saved list.
             model.refresh()

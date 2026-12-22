@@ -7,8 +7,52 @@ enum EngineSelfTest {
         passed = testUtteranceBuffer() && passed
         passed = testFlushJobs() && passed
         passed = testCaptureRestarter() && passed
+        passed = testVoiceDetector() && passed
         print(passed ? "EngineSelfTest: PASS" : "EngineSelfTest: FAIL")
         return passed
+    }
+
+    /// Silero on real speech (samples/jfk.wav) and on silence, fed in uneven
+    /// 1 s-ish chunks as capture delivers them. Skipped without model or wav.
+    private static func testVoiceDetector() -> Bool {
+        let root = "../.."
+        let vadPath = ProcessInfo.processInfo.environment["LIVE_CAPTION_VAD_MODEL"]
+            ?? "\(root)/models/\(EngineConfig.vadModelFileName)"
+        let wav = "\(root)/samples/jfk.wav"
+        guard FileManager.default.fileExists(atPath: vadPath),
+              let speech = try? FileTranscriptionCLI.readSamples(path: wav) else {
+            print("SKIP voice detector: no VAD model or jfk.wav")
+            return true
+        }
+        guard let detector = VoiceDetector(modelPath: vadPath) else {
+            print("FAIL voice detector: model did not load")
+            return false
+        }
+        func verdicts(_ samples: [Float]) -> [Bool] {
+            var out: [Bool] = []
+            var i = 0
+            while i < samples.count {
+                let end = min(i + 16_123, samples.count)  // not a multiple of 512
+                if let v = detector.containsSpeech(Array(samples[i..<end])) { out.append(v) }
+                i = end
+            }
+            return out
+        }
+        let speechVerdicts = verdicts(speech)
+        detector.reset()
+        let silenceVerdicts = verdicts([Float](repeating: 0, count: 16_000 * 3))
+        let speechHits = speechVerdicts.filter { $0 }.count
+        var ok = true
+        if speechHits * 2 < speechVerdicts.count {
+            print("FAIL voice detector: speech in only \(speechHits)/\(speechVerdicts.count) jfk chunks")
+            ok = false
+        }
+        if silenceVerdicts.contains(true) {
+            print("FAIL voice detector: silence flagged as speech")
+            ok = false
+        }
+        if ok { print("PASS voice detector: jfk \(speechHits)/\(speechVerdicts.count) chunks speech, silence none") }
+        return ok
     }
 
     private static func testPendingAudio() -> Bool {

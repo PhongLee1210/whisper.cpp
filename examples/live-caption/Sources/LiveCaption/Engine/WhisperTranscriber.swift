@@ -8,7 +8,7 @@ private let silentWhisperLog: @convention(c) (
 ) -> Void = { _, _, _ in }
 
 actor WhisperTranscriber {
-    private static let configureLogging: Void = {
+    static let configureLogging: Void = {
         whisper_log_set(silentWhisperLog, nil)
         ggml_log_set(silentWhisperLog, nil)
     }()

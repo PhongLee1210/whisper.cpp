@@ -40,6 +40,7 @@ struct SpeakerLogView: View {
                 onDragRect?(store.overlayLocked ? .zero : zone)
             }
 
+            CaptureControls(store: store)
             Button { store.ui.mode = .compact } label: { Image(systemName: "arrow.down.right.and.arrow.up.left") }
                 .buttonStyle(ChipButtonStyle())
                 .help("Compact")
@@ -148,9 +149,9 @@ struct SessionStatus: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            LiveDot(size: compact ? 7 : 8, isLive: store.isRunning)
+            LiveDot(size: compact ? 7 : 8, isLive: store.isRunning && !store.isPaused)
             if !compact {
-                Text(store.isRunning ? "Live" : "Stopped")
+                Text(store.isRunning ? (store.isPaused ? "Paused" : "Live") : "Stopped")
                     .font(.system(size: 13, weight: .bold))
                 if store.transcript.sessionStart != nil {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -167,6 +168,38 @@ struct SessionStatus: View {
     private var elapsedEnd: HostSeconds {
         if store.isRunning { return HostClock.now() }
         return store.transcript.turns.map(\.endTime).max() ?? store.transcript.sessionStart ?? 0
+    }
+}
+
+/// Pause/Resume and Stop while recording; Start (new meeting) while stopped.
+/// Clickable only when the overlay is unlocked (locked is click-through).
+struct CaptureControls: View {
+    var store: CaptionStore
+    var size: CGFloat = 28
+
+    var body: some View {
+        if store.isRunning {
+            Button { store.togglePause() } label: {
+                Image(systemName: store.isPaused ? "play.fill" : "pause.fill")
+            }
+            .buttonStyle(ChipButtonStyle(size: size))
+            .help(store.isPaused ? "Resume captions" : "Pause captions")
+            .accessibilityLabel(store.isPaused ? "Resume captions" : "Pause captions")
+            Button { Task { await store.stop() } } label: { Image(systemName: "stop.fill") }
+                .buttonStyle(ChipButtonStyle(size: size))
+                .help("Stop and save meeting")
+                .accessibilityLabel("Stop captions")
+        } else if store.isBusy {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: size, height: size)
+        } else {
+            Button { Task { await store.start() } } label: { Image(systemName: "record.circle") }
+                .buttonStyle(ChipButtonStyle(size: size))
+                .disabled(!store.canStart)
+                .help("Start a new recording")
+                .accessibilityLabel("Start captions")
+        }
     }
 }
 

@@ -14,6 +14,7 @@ enum SelfTest {
         passed = NoteSelfTest.run() && passed
         passed = MoveSelectorSelfTest.run() && passed
         passed = RecapperSelfTest.run() && passed
+        passed = MeetingAudioSelfTest.run() && passed
         print(passed ? "SELFTEST PASS" : "SELFTEST FAIL")
         fflush(stdout)
         exit(passed ? 0 : 1)

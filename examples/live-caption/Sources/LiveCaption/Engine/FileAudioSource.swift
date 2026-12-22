@@ -11,7 +11,8 @@ final class FileAudioSource: AudioSource, @unchecked Sendable {
     private static let chunkSamples = 160
     private static let chunkSeconds = Double(chunkSamples) / Double(EngineConfig.sampleRate)
 
-    private let samples: [Float]
+    /// Per-channel audio, fed side by side on the same timeline.
+    private let channels: [Speaker: [Float]]
     private let speed: Double
     /// Added to every chunk time: 0 for file-relative stamps, or a host-clock
     /// time to stamp chunks like live capture does.
@@ -24,7 +25,7 @@ final class FileAudioSource: AudioSource, @unchecked Sendable {
     private var feedTask: Task<Void, Never>?
     private var finished = false
 
-    init(
+    convenience init(
         samples: [Float],
         speed: Double,
         timeOrigin: Double = 0,
@@ -32,7 +33,23 @@ final class FileAudioSource: AudioSource, @unchecked Sendable {
         onFailure: @escaping AudioCaptureService.FailureHandler,
         onFinished: @escaping @Sendable () -> Void
     ) {
-        self.samples = samples
+        self.init(
+            channels: [.them: samples], speed: speed, timeOrigin: timeOrigin,
+            onSample: onSample, onFailure: onFailure, onFinished: onFinished
+        )
+    }
+
+    /// Several channels (e.g. a saved meeting's mic and system files), each
+    /// chunk stamped with the same file-relative time on every channel.
+    init(
+        channels: [Speaker: [Float]],
+        speed: Double,
+        timeOrigin: Double = 0,
+        onSample: @escaping AudioCaptureService.SampleHandler,
+        onFailure: @escaping AudioCaptureService.FailureHandler,
+        onFinished: @escaping @Sendable () -> Void
+    ) {
+        self.channels = channels
         self.speed = speed > 0 ? speed : 1
         self.timeOrigin = timeOrigin
         self.onSample = onSample
@@ -71,8 +88,9 @@ final class FileAudioSource: AudioSource, @unchecked Sendable {
         let start = ContinuousClock.now
         let interval = Self.chunkSeconds / speed
 
+        let total = channels.values.map(\.count).max() ?? 0
         var offset = 0
-        while offset < samples.count {
+        while offset < total {
             if Task.isCancelled { return }
 
             let chunkIndex = offset / Self.chunkSamples
@@ -85,11 +103,13 @@ final class FileAudioSource: AudioSource, @unchecked Sendable {
                 }
             }
 
-            let end = min(offset + Self.chunkSamples, samples.count)
-            let chunk = Array(samples[offset..<end])
             let time = timeOrigin + Double(offset) / Double(EngineConfig.sampleRate)
-            onSample(.them, chunk, time)
-            offset = end
+            for speaker in [Speaker.them, .me] {
+                guard let samples = channels[speaker], offset < samples.count else { continue }
+                let end = min(offset + Self.chunkSamples, samples.count)
+                onSample(speaker, Array(samples[offset..<end]), time)
+            }
+            offset += Self.chunkSamples
         }
 
         signalFinished()

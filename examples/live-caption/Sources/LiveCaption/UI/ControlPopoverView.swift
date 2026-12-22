@@ -111,6 +111,17 @@ struct ControlPopoverView: View {
                 label: "Caption background opacity",
                 accessibilityValue: "\(Int((backgroundOpacity * 100).rounded())) percent"
             )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Save meeting audio", isOn: $store.saveAudio)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(.system(size: 12))
+                    .help("Also save mic.m4a and system.m4a in the meeting folder. Applies from the next Start.")
+                Text("Recording others may need their consent.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(DesignTokens.Popover.padding)
         .frame(width: DesignTokens.Popover.width)
@@ -212,7 +223,7 @@ struct ControlPopoverView: View {
         switch store.status {
         case .stopped: "Stopped"
         case .starting: "Starting…"
-        case .running: "Live"
+        case .running: store.isPaused ? "Paused" : "Live"
         case .stopping: "Stopping…"
         case .permissionNeeded: "Permission required"
         case .failed: "Capture stopped"
@@ -228,6 +239,7 @@ struct ControlPopoverView: View {
         }
     }
 
+    @ViewBuilder
     private var runButton: some View {
         Button(action: performPrimaryAction) {
             if store.isBusy {
@@ -241,6 +253,15 @@ struct ControlPopoverView: View {
         .disabled(!store.canStart && !store.isRunning)
         .help(runButtonLabel)
         .accessibilityLabel(runButtonLabel)
+
+        if store.isRunning {
+            Button { store.togglePause() } label: {
+                Image(systemName: store.isPaused ? "play.fill" : "pause.fill")
+            }
+            .buttonStyle(GlassIconButtonStyle(kind: .plain))
+            .help(store.isPaused ? "Resume captions" : "Pause captions")
+            .accessibilityLabel(store.isPaused ? "Resume captions" : "Pause captions")
+        }
     }
 
     private var runButtonLabel: String {
@@ -321,6 +342,9 @@ struct ControlPopoverView: View {
 
                 Button {
                     openWindow(id: "meetings")
+                    // LSUIElement app: without activation the window opens
+                    // behind the frontmost app.
+                    NSApp.activate()
                 } label: {
                     Label("Meetings", systemImage: "rectangle.stack")
                 }

@@ -39,6 +39,13 @@ struct LiveCaptionApp: App {
             library: library,
             currentMeetingId: { store.recorder.isRecording ? store.recorder.meta?.id : nil }
         )
+        // Any other quit (Dock, logout) skips shutdown(); still close the
+        // audio files so the m4a stays playable. Meta is recovered on launch.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { store.finishAudioForTermination() }
+        }
         noteSession = NoteSessionController(store: store, notes: notes, agenda: agenda)
         if CommandLine.arguments.contains("--autostart") {
             Task { await store.start() }

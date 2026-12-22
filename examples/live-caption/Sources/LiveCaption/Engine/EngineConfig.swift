@@ -14,6 +14,14 @@ enum EngineConfig {
     static let voiceRMSThreshold: Float = 0.02
     static let micVoiceRMSThreshold: Float = 0.008
 
+    /// Silero VAD (whisper.cpp built-in). A chunk is speech when at least
+    /// `vadMinSpeechWindows` 32 ms windows reach `vadThreshold` (~100 ms).
+    /// Without the model file the RMS thresholds above are used instead.
+    static let vadModelFileName = "ggml-silero-v6.2.0.bin"
+    static let vadModelResourceName = "ggml-silero-v6.2.0"
+    static let vadThreshold: Float = 0.5
+    static let vadMinSpeechWindows = 3
+
     static func voiceRMSThreshold(for speaker: Speaker) -> Float {
         speaker == .me ? micVoiceRMSThreshold : voiceRMSThreshold
     }
@@ -38,6 +46,18 @@ enum EngineConfig {
     static var keepSamples: Int { samples(forMs: keepMs) }
     static var silenceCommitSamples: Int { samples(forMs: silenceCommitMs) }
     static var pendingCapSamples: Int { samples(forMs: pendingCapMs) }
+
+    /// nil when no VAD model is available: the engine then gates on RMS.
+    static func resolveVADModelPath(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        bundle: Bundle = .main
+    ) -> String? {
+        if let raw = environment["LIVE_CAPTION_VAD_MODEL"], !raw.isEmpty {
+            let path = (raw as NSString).expandingTildeInPath
+            if FileManager.default.fileExists(atPath: path) { return path }
+        }
+        return bundle.url(forResource: vadModelResourceName, withExtension: "bin")?.path
+    }
 
     static func resolveModelPath(
         environment: [String: String] = ProcessInfo.processInfo.environment,

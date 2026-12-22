@@ -49,7 +49,8 @@ struct UtteranceBuffer {
         newSamplesSinceDecode += newSamples.count
     }
 
-    mutating func step() -> Step {
+    /// `voice`: the VAD verdict for the new audio; nil gates on RMS instead.
+    mutating func step(voice: Bool? = nil) -> Step {
         let newCount = newSamplesSinceStep
         guard newCount > 0 else { return .idle }
         newSamplesSinceStep = 0
@@ -58,8 +59,8 @@ struct UtteranceBuffer {
         guard newSamplesSinceDecode > 0 else { return .idle }
 
         let window = min(stepSamples, newCount)
-        let rms = Self.rms(samples.suffix(window))
-        if rms >= voiceThreshold {
+        let isVoice = voice ?? (Self.rms(samples.suffix(window)) >= voiceThreshold)
+        if isVoice {
             containsVoice = true
             trailingSilenceSamples = 0
         } else {

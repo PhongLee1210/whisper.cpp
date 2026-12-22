@@ -48,6 +48,7 @@ struct SpeakerCompactView: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
                 onDragRect?(store.overlayLocked ? .zero : rect)
             }
+            CaptureControls(store: store, size: 24)
             Button { store.ui.mode = .log } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                 .buttonStyle(ChipButtonStyle(size: 24))
                 .help("Full transcript")

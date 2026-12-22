@@ -10,6 +10,9 @@ final class CaptionStore {
     var meEnabled: Bool { didSet { persist(meEnabled, Keys.me); sourceChanged(.me, meEnabled) } }
     var overlayVisible: Bool { didSet { persist(overlayVisible, Keys.overlayVisible) } }
     var overlayLocked: Bool { didSet { persist(overlayLocked, Keys.overlayLocked) } }
+    /// Opt-in: also save `mic.m4a` / `system.m4a` into the meeting folder.
+    /// Read at Start, so a change applies to the next meeting.
+    var saveAudio: Bool { didSet { persist(saveAudio, Keys.saveAudio) } }
     var overlayOrigin: CGPoint? {
         didSet {
             if let p = overlayOrigin {
@@ -20,7 +23,11 @@ final class CaptionStore {
         }
     }
 
-    private(set) var status: CaptureStatus = .stopped
+    private(set) var status: CaptureStatus = .stopped {
+        didSet { if status != .running { isPaused = false } }
+    }
+    /// Running but not listening: audio is dropped until resumed.
+    private(set) var isPaused = false
     /// Why this meeting is not being saved to disk, if saving failed; capture keeps running.
     private(set) var recorderError: String?
     /// The meeting just saved by the last Stop; nil while a meeting runs.
@@ -55,6 +62,8 @@ final class CaptionStore {
     @ObservationIgnored let recorder: MeetingRecorder
     /// Folder created by this run's `recorder.begin`; the only folder `discardRecording()` ever removes.
     @ObservationIgnored private var draftFolder: URL?
+    /// Writes this run's audio when `saveAudio` was on at Start.
+    @ObservationIgnored private var audioRecorder: MeetingAudioRecorder?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var eventContinuation: AsyncStream<CaptionEvent>.Continuation?
 
@@ -71,11 +80,13 @@ final class CaptionStore {
         self.ui = OverlayUIState(defaults: defaults)
         defaults.register(defaults: [
             Keys.them: true, Keys.me: true, Keys.overlayVisible: true, Keys.overlayLocked: true,
+            Keys.saveAudio: false,
         ])
         themEnabled = defaults.bool(forKey: Keys.them)
         meEnabled = defaults.bool(forKey: Keys.me)
         overlayVisible = defaults.bool(forKey: Keys.overlayVisible)
         overlayLocked = defaults.bool(forKey: Keys.overlayLocked)
+        saveAudio = defaults.bool(forKey: Keys.saveAudio)
         overlayOrigin = defaults.string(forKey: Keys.overlayOrigin).map { NSPointFromString($0) }
     }
 
@@ -87,9 +98,25 @@ final class CaptionStore {
         }
     }
 
+    func togglePause() {
+        guard status == .running else { return }
+        isPaused.toggle()
+        let paused = isPaused
+        // Chained so fast taps reach the engine in tap order.
+        let previous = pauseTask
+        pauseTask = Task { [engine] in
+            await previous?.value
+            await engine.setPaused(paused)
+        }
+    }
+    @ObservationIgnored private var pauseTask: Task<Void, Never>?
+
     func start() async {
         guard canStart else { return }
         status = .starting
+        // The overlay's close button persists "hidden"; a new recording must
+        // never run invisibly, so starting always brings the overlay back.
+        overlayVisible = true
         // A capture failure leaves the previous stream open (only stop/shutdown
         // close it); finish it here so its consumer task can end.
         await closeEvents()
@@ -105,6 +132,7 @@ final class CaptionStore {
             draftFolder = nil
             recorderFailed(error)
         }
+        startAudioRecording(sessionStartHost: t0)
         ui.reset()
         let events = openEvents()
         do {
@@ -148,6 +176,7 @@ final class CaptionStore {
     /// Ends the current recording and publishes the saved meeting as
     /// `lastMeeting`; an empty meeting (nothing was said) is discarded.
     private func finishRecording() {
+        finishAudioRecording()
         guard recorder.isRecording else { return }
         recorder.updateParticipants(
             transcript.participants.map { ParticipantSnapshot(id: $0.id, displayName: $0.displayName) }
@@ -172,6 +201,7 @@ final class CaptionStore {
     /// Ends the draft meeting and deletes its folder. Only ever removes the
     /// folder this run's `recorder.begin` created.
     private func discardRecording() {
+        finishAudioRecording()
         guard recorder.isRecording else { return }
         try? recorder.end(at: Date())
         if let folder = draftFolder, folder == recorder.folder {
@@ -201,6 +231,38 @@ final class CaptionStore {
             recorderFailed(error)
         }
         lastMeeting = recorder.meta
+    }
+
+    /// Opens the audio files in this run's meeting folder and taps the engine.
+    /// Needs `saveAudio` and a meeting folder; a failure only loses the audio.
+    private func startAudioRecording(sessionStartHost: HostSeconds) {
+        audioRecorder = nil
+        engine.setAudioTap(nil)
+        guard saveAudio, let folder = draftFolder else { return }
+        do {
+            let audio = try MeetingAudioRecorder(folder: folder, sessionStartHost: sessionStartHost)
+            audioRecorder = audio
+            engine.setAudioTap { speaker, samples, time in
+                audio.append(speaker, samples, at: time)
+            }
+        } catch {
+            recorderError = "Can't save meeting audio: \(error.localizedDescription)"
+        }
+    }
+
+    /// Synchronous audio close for app termination, where `shutdown()` cannot be awaited.
+    func finishAudioForTermination() { finishAudioRecording() }
+
+    /// Detaches the tap, pads both files to now and closes them so they play.
+    /// Runs before the folder is ended or deleted. Idempotent.
+    private func finishAudioRecording() {
+        engine.setAudioTap(nil)
+        guard let audio = audioRecorder else { return }
+        audioRecorder = nil
+        audio.finish(at: HostClock.now())
+        if let error = audio.lastError {
+            recorderError = "Can't save meeting audio: \(error.localizedDescription)"
+        }
     }
 
     /// Records a failure of the on-disk meeting; capture itself continues.
@@ -287,5 +349,6 @@ final class CaptionStore {
         static let overlayVisible = "overlay.visible"
         static let overlayLocked = "overlay.locked"
         static let overlayOrigin = "overlay.origin"
+        static let saveAudio = "meeting.saveAudio"
     }
 }

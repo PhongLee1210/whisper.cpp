@@ -6,6 +6,7 @@ import Foundation
 final class CaptionStoreTestEngine: CaptionEngine, @unchecked Sendable {
     var onEvent: (@Sendable (CaptionEvent) -> Void)?
     var failStart = false
+    var pausedCalls: [Bool] = []
 
     func start(sources: Set<Speaker>, onEvent: @escaping @Sendable (CaptionEvent) -> Void) async throws {
         if failStart { throw CaptionEngineError.captureFailed("fake") }
@@ -14,6 +15,7 @@ final class CaptionStoreTestEngine: CaptionEngine, @unchecked Sendable {
 
     func setSource(_ speaker: Speaker, enabled: Bool) async {}
     func requestCommit(_ speaker: Speaker) async {}
+    func setPaused(_ paused: Bool) async { pausedCalls.append(paused) }
     func stop() async {}
 }
 
@@ -39,6 +41,7 @@ enum CaptionStoreSelfTest {
         report("an empty meeting is discarded", emptyMeetingCheck())
         report("a failed start discards the draft", failedStartCheck())
         report("rename after stop keeps the meeting", renameAfterStopCheck())
+        report("pause, resume and stop", pauseCheck())
 
         return passed
     }
@@ -227,6 +230,35 @@ enum CaptionStoreSelfTest {
             if fixture.store.lastMeeting?.title != "Standup" {
                 return "lastMeeting title \(fixture.store.lastMeeting?.title ?? "nil")"
             }
+            return nil
+        }
+    }
+
+    /// Check 5: start re-shows a hidden overlay; pause and resume reach the
+    /// engine; stop clears the paused flag.
+    private static func pauseCheck() -> String? {
+        let fixture = makeFixture()
+        defer { cleanUp(fixture) }
+        let store = fixture.store
+
+        return drive {
+            store.overlayVisible = false
+            await store.start()
+            if !store.overlayVisible { return "start left the overlay hidden" }
+            store.togglePause()
+            if !store.isPaused { return "not paused after togglePause" }
+            store.togglePause()
+            if store.isPaused { return "still paused after second togglePause" }
+            store.togglePause()
+            let deadline = Date().addingTimeInterval(2)
+            while fixture.engine.pausedCalls.count < 3 && Date() < deadline { await Task.yield() }
+            if fixture.engine.pausedCalls != [true, false, true] {
+                return "engine saw \(fixture.engine.pausedCalls)"
+            }
+            await store.stop()
+            if store.isPaused { return "still paused after stop" }
+            store.togglePause()
+            if store.isPaused { return "paused while stopped" }
             return nil
         }
     }
