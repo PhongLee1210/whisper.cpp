@@ -9,6 +9,9 @@ enum CoreSelfTest {
             MeetingMarkdownSelfTest.run(),
             CaptionStoreSelfTest.run(),
             MeetingsModelSelfTest.run(),
+            SpeakerRelabelerSelfTest.run(),
+            MeetingSpeakersSelfTest.run(),
+            DiarizationQueueSelfTest.run(),
         ].allSatisfy { $0 }
         let checks: [(name: String, detail: String?)] = [
             ("same-speaker segments merge into the last turn, at any gap", mergeCheck()),
@@ -178,6 +181,7 @@ enum CoreSelfTest {
     private static func initialsCheck() -> String? {
         let cases: [(name: String, taken: Set<String>, expected: String)] = [
             ("You", [], "ME"),
+            ("Others", [], "OT"),
             ("Speaker 7", [], "S7"),
             ("Alice", [], "AL"),
             ("Alice Smith", [], "AS"),
@@ -272,12 +276,13 @@ enum CoreSelfTest {
 
     private static func resolverCheck() -> String? {
         let segment = SegmentTime(start: 0, end: 0)
+        let others = RosterEntry(id: "others", displayName: "Others")
 
         let channel = ChannelSpeakerResolver()
-        if !channel.roster.isEmpty { return "channel roster is not empty before Speaker 2 is heard" }
+        if !channel.roster.isEmpty { return "channel roster is not empty before Others is heard" }
         if channel.resolve(.me, segment: segment) != .you { return "channel .me is not You" }
-        if channel.resolve(.them, segment: segment) != remote { return "channel .them is not Speaker 2" }
-        if channel.roster != [remote] { return "channel roster does not keep Speaker 2 present once heard" }
+        if channel.resolve(.them, segment: segment) != others { return "channel .them is not Others" }
+        if channel.roster != [others] { return "channel roster does not keep Others present once heard" }
 
         let fake = FakeSpeakerResolver(remoteCount: 3)
         if fake.roster.map(\.id) != ["remote-2", "remote-3", "remote-4"] { return "fake roster ids \(fake.roster.map(\.id))" }

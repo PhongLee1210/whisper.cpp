@@ -117,8 +117,8 @@ struct ControlPopoverView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12))
-                    .help("Also save mic.m4a and system.m4a in the meeting folder. Applies from the next Start.")
-                Text("Recording others may need their consent.")
+                    .help("Saves mic.m4a and system.m4a in the meeting folder, so speakers can be told apart after the meeting. Applies from the next Start.")
+                Text("Saves call audio so speakers can be told apart after the meeting. Others on the call may need to consent.")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }

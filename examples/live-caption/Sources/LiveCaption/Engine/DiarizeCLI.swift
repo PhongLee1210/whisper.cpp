@@ -5,11 +5,8 @@ import Foundation
 /// `--diarize <meeting folder> [--speakers N]`: runs the offline diarizer
 /// (FluidAudio, pyannote + VBx, Core ML) on the folder's saved `system.m4a`,
 /// then prints the voice turns, per-voice totals, and a dry-run preview of
-/// how saved remote lines would relabel. Changes no files; the
+/// the labels the meeting would load with. Changes no files; the
 /// `speakers.json` sidecar arrives in Phase 1 (speaker-separation-plan.md).
-///
-/// The line preview is a throwaway overlap loop; Phase 1 swaps it for
-/// `SpeakerRelabeler`.
 enum DiarizeCLI {
     static func run(folderPath: String) -> Never {
         let arguments = CommandLine.arguments
@@ -84,10 +81,9 @@ enum DiarizeCLI {
         previewLines(folder: folder, turns: turns)
     }
 
-    /// Per-remote-line overlap preview. A line is "clear" when one voice
-    /// covers >= 70% of it, "mixed" when it has overlap but no 70% majority
-    /// (two significant voices shown as `S1/S2 mixed 55/45`), "no-overlap"
-    /// when essentially nothing overlaps.
+    /// Per-remote-line preview via `SpeakerRelabeler`: exactly what loading the
+    /// meeting would show after Phase 1 — `remote-N` for relabelled lines,
+    /// the saved label for the rest.
     private static func previewLines(folder: URL, turns: [VoiceTurn]) {
         let lines = MeetingStorage.readLines(in: folder)
         if lines.isEmpty {
@@ -95,46 +91,26 @@ enum DiarizeCLI {
             return
         }
 
-        var remote = 0, clear = 0, mixed = 0, none = 0
-        for line in lines {
-            guard case .segment(let segment) = line, segment.ch == Speaker.them.rawValue else { continue }
+        let out = SpeakerRelabeler.apply(lines: lines, turns: turns)
+        let names = out.participants.map(\.displayName).joined(separator: ", ")
+        print("  participants: \(names.isEmpty ? "-" : names)")
+
+        var remote = 0, relabelled = 0, kept = 0
+        for (original, result) in zip(lines, out.lines) {
+            guard case .segment(let before) = original,
+                  case .segment(let after) = result,
+                  before.ch == Speaker.them.rawValue
+            else { continue }
             remote += 1
-            let prefix = "  [\(String(format: "%6.1f", segment.t)) +\(String(format: "%4.1f", segment.d))]"
-            let text = "  \"\(preview(segment.text))\""
-
-            let shares = voiceShares(of: segment, turns: turns)
-            let overlap = shares.reduce(0) { $0 + $1.seconds }
-            let duration = max(segment.d, .ulpOfOne)
-
-            if overlap < 0.01 * duration {
-                none += 1
-                print("\(prefix) --\(text)")
-            } else if shares[0].seconds / duration >= 0.70 {
-                clear += 1
-                print("\(prefix) \(shares[0].voice)  \(String(format: "%.0f%%", 100 * shares[0].seconds / duration))\(text)")
+            if before.spk != after.spk {
+                relabelled += 1
             } else {
-                mixed += 1
-                if shares.count > 1, shares[1].seconds / duration >= 0.30 {
-                    let a = Int((100 * shares[0].seconds / duration).rounded())
-                    let b = Int((100 * shares[1].seconds / duration).rounded())
-                    print("\(prefix) \(shares[0].voice)/\(shares[1].voice) mixed \(a)/\(b)\(text)")
-                } else {
-                    print("\(prefix) \(shares[0].voice)  \(String(format: "%.0f%%", 100 * shares[0].seconds / duration))\(text)")
-                }
+                kept += 1
             }
+            let prefix = "  [\(String(format: "%6.1f", before.t)) +\(String(format: "%4.1f", before.d))]"
+            print("\(prefix) \(after.spk)  \"\(preview(before.text))\"")
         }
-        print("summary: \(remote) remote lines, \(clear) clear (>=70% one voice), \(mixed) mixed, \(none) no-overlap")
-    }
-
-    /// Overlap of `[segment.t, segment.t + segment.d]` with each voice, most first.
-    private static func voiceShares(of segment: SegmentLine, turns: [VoiceTurn]) -> [(voice: String, seconds: Double)] {
-        let start = segment.t, end = segment.t + segment.d
-        var secondsByVoice: [String: Double] = [:]
-        for turn in turns where turn.e > start && turn.s < end {
-            secondsByVoice[turn.v, default: 0] += min(turn.e, end) - max(turn.s, start)
-        }
-        return secondsByVoice.map { (voice: $0.key, seconds: $0.value) }
-            .sorted { $0.seconds > $1.seconds }
+        print("summary: \(remote) remote lines, \(relabelled) relabelled, \(kept) kept saved label")
     }
 
     private static func preview(_ text: String) -> String {

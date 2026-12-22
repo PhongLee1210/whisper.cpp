@@ -42,6 +42,7 @@ enum CaptionStoreSelfTest {
         report("a failed start discards the draft", failedStartCheck())
         report("rename after stop keeps the meeting", renameAfterStopCheck())
         report("pause, resume and stop", pauseCheck())
+        report("saveAudio defaults to on and an explicit choice wins", saveAudioDefaultCheck())
 
         return passed
     }
@@ -261,5 +262,25 @@ enum CaptionStoreSelfTest {
             if store.isPaused { return "paused while stopped" }
             return nil
         }
+    }
+
+    /// Check 6: `saveAudio` is on for a fresh defaults suite, and a value the
+    /// user already set explicitly is not overridden by the registered default.
+    private static func saveAudioDefaultCheck() -> String? {
+        let fresh = makeFixture()
+        defer { cleanUp(fresh) }
+        if !fresh.store.saveAudio { return "a fresh suite starts with saveAudio off" }
+
+        let chosen = makeFixture()
+        defer { cleanUp(chosen) }
+        chosen.defaults.set(false, forKey: "meeting.saveAudio")
+        let reread = CaptionStore(
+            engine: chosen.engine,
+            resolver: ChannelSpeakerResolver(),
+            defaults: chosen.defaults,
+            recorder: chosen.recorder
+        )
+        if reread.saveAudio { return "an explicit false was overridden by the default" }
+        return nil
     }
 }

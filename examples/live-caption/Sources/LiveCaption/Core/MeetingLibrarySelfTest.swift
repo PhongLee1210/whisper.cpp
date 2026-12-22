@@ -266,13 +266,28 @@ enum MeetingLibrarySelfTest {
             return "save did not create the meeting folder"
         }
 
+        // Diarization sidecars and saved audio must go with the folder.
+        let doomed = root.appendingPathComponent("save-me", isDirectory: true)
+        do {
+            try Data("{\"schema\":1}".utf8).write(to: MeetingStorage.speakersURL(in: doomed))
+            try Data([0x00]).write(to: doomed.appendingPathComponent(MeetingAudioRecorder.systemFileName))
+        } catch {
+            return "fixture threw \(error)"
+        }
+
         do {
             try library.delete(id: "save-me")
         } catch {
             return "delete threw \(error)"
         }
-        if folderExists(root.appendingPathComponent("save-me", isDirectory: true)) {
+        if folderExists(doomed) {
             return "delete left the folder behind"
+        }
+        if FileManager.default.fileExists(atPath: MeetingStorage.speakersURL(in: doomed).path) {
+            return "delete left speakers.json behind"
+        }
+        if FileManager.default.fileExists(atPath: doomed.appendingPathComponent(MeetingAudioRecorder.systemFileName).path) {
+            return "delete left system.m4a behind"
         }
         if library.meetings.map(\.id) != ["save-new", "save-third"] {
             return "delete left the entry behind: \(library.meetings.map(\.id))"

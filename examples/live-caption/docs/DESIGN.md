@@ -198,32 +198,36 @@ Browse, rename, keep, export and delete saved meetings. Opened from **Meetings�
 ### Layout
 
 ```text
-┌ Sidebar ───────────────┬ Detail ──────────────────────────── [★ Keep] [⧉ Copy] [📁] [🗑] ┐
+┌ Sidebar ───────────────┬ Detail ──────────────────────────── [★][⧉][📁][⟲][👥][🗑] ┐
 │ ● Recording…    09:32  │ Roadmap review                     (title field)               │
-│ Today                  │ 21 Dec 2026 at 09:32 · 42 min · You, Priya                     │
-│   Roadmap review  ★    │ ┌ dark transcript surface ─────────────────────────────────┐ │
-│   09:32 · 42 min       │ │ ME You                                              0:00 │ │
-│ Yesterday              │ │ PR Priya                                            0:06 │ │
-│   Sun 20 Dec 15:05     │ │ ───────────────── gap 0:09 ─────────────────            │ │
-│   15:05 · 25 min  6d   │ └──────────────────────────────────────────────────────────┘ │
-│ Earlier                │                                                                │
+│ Today                  │ 21 Dec 2026 at 09:32 · 42 min · You, Speaker 2,     │
+│   Status sync  ★  ⚠︎   │ ┌ ⟳ Separating speakers. Labels update when done. ┐ │
+│   Design chat    30%   │ │ ME You                                      0:00 │ │
+│   Roadmap review  ★    │ │ S2 Speaker 2                                0:06 │ │
+│   09:32 · 42 min       │ │ ───────────── gap 0:09 ─────────────              │ │
+│ Yesterday              │ └──────────────────────────────────────────────┘ │
+│   Sun 20 Dec 15:05     │                                                            │
+│   15:05 · 25 min  6d   │                                                            │
+│ Earlier                │                                                            │
 └────────────────────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
 ### Behavior
 
 - Sidebar sections: Today / Yesterday / Earlier, newest first. A row shows the title, start time and duration, ★ when kept, otherwise "Expires in Nd" (or "Expires today"; abbreviated "6d" in the diagram), and "Interrupted" when the app quit mid-meeting.
+- Speaker separation: after Stop, the meeting's saved audio is diarized in the background (one job at a time, utility priority, never while capture runs). While queued or running the row appends "· Separating speakers… 30%"; a failure appends "· ⚠︎" (help text "Couldn't separate speakers"). The detail shows a quiet banner with a spinner while running, and a warning banner with **Retry** after a failure. Done meetings show Speaker 2/3/4… on the participant line and in the transcript.
 - While capturing, the current meeting is pinned on top as "Recording…". Selecting it shows the live transcript, read-only. When it stops, it moves into the list as a saved meeting.
-- Detail: the title is editable; Return commits it and marks the meeting kept. Below it: date, duration, participants, then the transcript (`TranscriptList(isLive: false)`, the same rows as the live log) with gap rows "── gap m:ss ──".
-- Toolbar (saved meeting selected only): Keep, Copy as Markdown, Reveal in Finder, Recap (writes recap.md), Delete (confirmation dialog). The current recording can't be deleted.
+- Detail: the title is editable; Return commits it and marks the meeting kept. Below it: date, duration, participants (relabelled when diarized), then the transcript (`TranscriptList(isLive: false)`, the same rows as the live log) with gap rows "── gap m:ss ──".
+- Toolbar (saved meeting selected only): Keep, Copy as Markdown, Reveal in Finder, Recap (writes recap.md), Separate Speakers Again (needs saved audio and no job running; deletes `speakers.json` and re-queues), Delete (confirmation dialog). The current recording can't be deleted.
 - Only the selected meeting's transcript is loaded. The list reads only each `meta.json`.
 
 ### Storage and retention
 
-- `~/Documents/Meetings/<yyyy-MM-dd_HHmm_xxxx>/` per meeting: `meta.json` (title, start, end, kept, interrupted, participants, model; written atomically) and `segments.jsonl` (one line per finalized caption or capture gap, appended as it is committed, so a crash loses at most the line being transcribed). The coach adds `note.md` (the meeting note, attached at captions start), `agenda.json` (which note items were raised) and, on demand, `recap.md`.
+- `~/Documents/Meetings/<yyyy-MM-dd_HHmm_xxxx>/` per meeting: `meta.json` (title, start, end, kept, interrupted, participants, model, diarization state; written atomically) and `segments.jsonl` (one line per finalized caption or capture gap, appended as it is committed, so a crash loses at most the line being transcribed). The coach adds `note.md` (the meeting note, attached at captions start), `agenda.json` (which note items were raised) and, on demand, `recap.md`.
+- `speakers.json` (the diarizer's voice turns) is written once, after separation succeeds — before the meta flips to done, so a crash in between simply reruns. `segments.jsonl` is never rewritten: relabelling happens on load (`SpeakerRelabeler`), so it can be undone and rerun by deleting the sidecar.
+- Call audio is saved as `mic.m4a` / `system.m4a` (16 kHz mono AAC, "Save meeting audio" on by default) so speakers can be told apart after the meeting; it expires with the meeting and is deleted with it. The diarizer's models (~21 MB) download once into Application Support.
 - New meetings are **drafts**. Drafts older than 7 days are deleted at the next launch. Renaming or pressing Keep makes a meeting **kept**; kept meetings are never deleted automatically.
-- At launch, before any capture: meetings without an end time are closed as Interrupted (end = last recorded line), then expired drafts are purged.
-- Audio is never written to disk, only text.
+- At launch, before any capture: meetings without an end time are closed as Interrupted (end = last recorded line), then expired drafts are purged, then interrupted diarization jobs (`pending`/`running` on disk) are re-queued — never while capture runs.
 
 ## 4c. Screen D — Meeting note window
 

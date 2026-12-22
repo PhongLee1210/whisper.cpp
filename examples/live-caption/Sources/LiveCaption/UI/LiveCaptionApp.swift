@@ -15,6 +15,9 @@ struct LiveCaptionApp: App {
     /// Retained on purpose: it drives the note/agenda attach on capture start.
     private let noteSession: NoteSessionController
     private let meetings: MeetingsModel
+    /// Diarizes saved meetings after Stop and reruns interrupted jobs at
+    /// launch; never while capture runs.
+    private let diarization: DiarizationQueue
 
     init() {
         let store = CaptionStore(engine: LiveCaptionEngine())
@@ -35,10 +38,27 @@ struct LiveCaptionApp: App {
         // starts, so the new recording is never touched.
         let library = MeetingLibrary()
         library.runLaunchTasks()
-        meetings = MeetingsModel(
+        // Speaker separation: diarize each saved meeting in the background,
+        // one at a time, never while capture runs. A crash mid-job leaves
+        // `running` on disk and is rerun by `resumeInterrupted()` here.
+        let diarizationQueue = DiarizationQueue(
+            diarizer: OfflineDiarizer(),
+            library: library,
+            isCapturing: { store.isRunning }
+        )
+        let meetingsModel = MeetingsModel(
             library: library,
             currentMeetingId: { store.recorder.isRecording ? store.recorder.meta?.id : nil }
         )
+        diarizationQueue.onDiarized = { [weak meetingsModel] id in
+            meetingsModel?.diarizationDidChange(id: id)
+        }
+        store.onMeetingSaved = { [diarizationQueue] id in
+            diarizationQueue.enqueue(id: id)
+        }
+        diarizationQueue.resumeInterrupted()
+        meetings = meetingsModel
+        diarization = diarizationQueue
         // Any other quit (Dock, logout) skips shutdown(); still close the
         // audio files so the m4a stays playable. Meta is recovered on launch.
         NotificationCenter.default.addObserver(

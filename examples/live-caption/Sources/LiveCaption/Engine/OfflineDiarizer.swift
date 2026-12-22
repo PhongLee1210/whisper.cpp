@@ -46,3 +46,9 @@ actor OfflineDiarizer {
         }
     }
 }
+
+extension OfflineDiarizer: Diarizing {
+    func diarize(audio url: URL, progress: (@Sendable (Int, Int) -> Void)?) async throws -> [VoiceTurn] {
+        try await run(audio: url, progress: progress)
+    }
+}

@@ -8,10 +8,14 @@ protocol SpeakerResolver: AnyObject {
 }
 
 private extension RosterEntry {
-    static let defaultRemote = RosterEntry(id: "remote-2", displayName: "Speaker 2")
+    /// The single live remote: one anonymous label for everyone on the call.
+    /// Diarization splits it into Speaker 2/3/… after Stop, in
+    /// `SpeakerRelabeler`; live capture stays one voice.
+    static let defaultRemote = RosterEntry(id: "others", displayName: "Others")
 }
 
-/// Maps channels straight to speakers: the microphone is always You, system audio a single remote.
+/// Maps channels straight to speakers: the microphone is always You, system
+/// audio the single anonymous remote "Others".
 @MainActor
 final class ChannelSpeakerResolver: SpeakerResolver {
     private(set) var activeRemote: RosterEntry?

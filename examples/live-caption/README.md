@@ -33,6 +33,7 @@ It transcribes both locally with whisper.cpp and shows the result in a floating 
 - **Lock and unlock.** Unlocked, you can drag the window by its header. Locked, it ignores all clicks so it never gets in the way of the meeting.
 - **Accessibility.** VoiceOver announces final turns only, never text that is still changing. Icon buttons have labels. Text contrast is at least 4.5:1.
 - **Saved meetings.** Every meeting is written to `~/Documents/Meetings` while it runs, so a crash or force-quit loses at most the line being transcribed. After Stop, the popover offers a title field and **Keep**. The **Meetings** window lists past meetings by day: open one to read it, rename it, copy it as Markdown, reveal it in Finder, or delete it. Drafts are deleted after 7 days; kept meetings stay until you delete them.
+- **Speaker separation.** During the call everyone on the far side is one anonymous "Others". After Stop, the saved call audio is diarized on the Mac (pyannote + VBx via FluidAudio, Core ML) and each remote line gets its own Speaker 2, 3, 4… label in the Meetings window and in Copy as Markdown. The job runs at utility priority and never while a call is in progress. The first separation downloads the diarizer models (~21 MB) once.
 - **Capture recovery.** If system audio capture stops (sleep, output device change), the app restarts it after 1, 2 and 5 s and marks the missing span as a gap row in the transcript.
 - **Look.** Liquid Glass on macOS 26, with an `NSVisualEffectView` fallback on macOS 15.
 
@@ -43,16 +44,17 @@ It transcribes both locally with whisper.cpp and shows the result in a floating 
 | Local transcription of system audio and microphone (Metal GPU) | Works |
 | Speaker window: Log and Compact modes, filter, search, copy, lock | Works |
 | Saved meetings, Meetings window, Markdown copy, 7-day draft retention | Works; force-quit, sleep and device-switch recovery not yet checked by hand |
-| "You" for the microphone, "Speaker 2" for all system audio | Works |
+| "You" for the microphone, "Others" for everyone on the call | Works |
+| Speaker separation after Stop (offline diarization of the saved audio) | Works; accuracy on real calls still being spot-checked |
 | **Names for remote speakers, read from the Teams meeting window** | **Prototype**: `--probe-speaker` only, not wired into the app yet |
 
-System audio arrives as one mixed stream, so audio alone can't tell remote speakers apart. The planned approach reads the meeting window instead:
+System audio arrives as one mixed stream, so live audio alone can't tell remote speakers apart. After Stop, the saved `system.m4a` is diarized offline and the transcript relabels to Speaker 2, 3, 4… — anonymous, but distinct. Real names would come from reading the meeting window:
 
 1. Find the tile with the active-speaker ring.
 2. Read the name under it with on-device Vision OCR.
 3. Match each whisper segment to that name by timestamp.
 
-Until this is finished, every remote person appears as "Speaker 2".
+Until that lands, labels stay anonymous: "Others" during the call, Speaker 2+ in saved meetings.
 
 ## Requirements
 
@@ -106,21 +108,25 @@ On first start, macOS asks for two permissions:
  │                  partial / commit + SegmentTime{start, end}                  │
  │                                                     │                        │
  │ SpeakerResolver ─────── channel + time ──────────► participant               │
- │  (today: mic = You, system = Speaker 2)             │                        │
+ │  (live: mic = You, system = "Others")              │                        │
  │                                                     ▼                        │
  │ TranscriptStore: participants, final turns, one live segment per channel     │
  │                                                     │                        │
  │        menu bar popover  +  floating window (Log | Compact)                  │
  └──────────────────────────────────────────────────────────────────────────────┘
+
+ After Stop (DiarizationQueue; utility priority; never while capture runs):
+   system.m4a ─► OfflineDiarizer (FluidAudio, pyannote + VBx, Core ML) ─► speakers.json
+   On load:  segments.jsonl + speakers.json ─► SpeakerRelabeler ─► "Speaker 2..N" lines
 ```
 
 Source layout:
 
 | Folder | Contents |
 |---|---|
-| `Sources/LiveCaption/Engine` | Audio capture, utterance buffering, whisper calls |
+| `Sources/LiveCaption/Engine` | Audio capture, utterance buffering, whisper calls, offline diarizer (FluidAudio) |
 | `Sources/LiveCaption/Engine/SpeakerVision` | Meeting window capture, active-ring detection, name OCR (prototype) |
-| `Sources/LiveCaption/Core` | Models, `TranscriptStore`, `SpeakerResolver`, participant layout rules, self-tests |
+| `Sources/LiveCaption/Core` | Models, `TranscriptStore`, `SpeakerResolver`, `DiarizationQueue`, `SpeakerRelabeler`, participant layout rules, self-tests |
 | `Sources/LiveCaption/Coach` | Coach agents, phrase catalog, meeting note + playbooks, moves, agenda, recap, CLI harness, self-tests |
 | `Sources/LiveCaption/UI` | Menu bar popover, overlay panel, `UI/Speaker/` views, `UI/Coach/` panel + hotkey, `UI/Note/` note window |
 | `docs/` | UI spec (`DESIGN.md`, `GlassCompact.dc.html`) and README images |
@@ -178,6 +184,7 @@ LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
 python3 scripts/compare-transcript.py run.jsonl ref.txt         # coverage, duplicates, out-of-order vs. a reference text
 LIVE_CAPTION_MODEL=../../models/ggml-small.bin \
   .build/debug/LiveCaption --e2e-meeting clip.wav /tmp/e2e        # file -> engine -> saved meeting -> Meetings window PNGs, E2E PASS/FAIL
+.build/debug/LiveCaption --diarize ~/Documents/Meetings/<folder>  # rerun speaker separation, print turns + label preview (no files changed)
 .build/debug/LiveCaption --coach-file scripts/fixtures/coach/me-rambled.txt  # reply coach on a text transcript
 .build/debug/LiveCaption --probe-speaker --list                # list meeting windows
 .build/debug/LiveCaption --probe-speaker --seconds 60          # print the detected active speaker every 0.5 s
@@ -188,8 +195,9 @@ Without Xcode, the SwiftUI macros `@State`, `#Preview` and `@Entry` don't compil
 
 ## Privacy
 
-- Audio is transcribed on the device. Nothing is uploaded.
-- Meeting transcripts (text only, never audio) are saved under `~/Documents/Meetings`. Drafts are deleted after 7 days. Delete any meeting from the Meetings window.
+- Audio is transcribed and diarized on the device. Nothing is uploaded. (The diarizer's models download once, on the first separation after setup.)
+- Call audio is saved — `mic.m4a` / `system.m4a`, on by default, switchable in the popover — so speakers can be told apart after the meeting; others on the call may need to consent. It lives in the meeting folder, expires with the meeting's retention, and is deleted with the meeting.
+- Meeting transcripts are saved under `~/Documents/Meetings`. Drafts are deleted after 7 days. Delete any meeting from the Meetings window.
 - The reply coach and the recap run Apple's on-device model; the transcript and the note are not sent anywhere.
 - The meeting note, agenda and recap stay in `~/Documents/Meetings` next to the transcripts.
 - The speaker probe reads meeting window pixels in memory. It writes frames to disk only with `--dump`, which is meant for calibration.

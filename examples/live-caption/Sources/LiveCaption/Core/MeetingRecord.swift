@@ -6,6 +6,22 @@ struct ParticipantSnapshot: Codable, Equatable, Sendable {
     var displayName: String
 }
 
+/// Lifecycle of the diarization job for one meeting, in `meta.json`.
+/// nil — or a missing key, for meetings saved before this field existed —
+/// means never queued.
+enum DiarizationState: String, Codable, Sendable {
+    /// Queued after Stop or at launch; not started yet.
+    case pending
+    /// Running right now.
+    case running
+    /// `speakers.json` exists and is applied when the lines load.
+    case done
+    /// The job failed (model download, decode). Retry at next launch or by button.
+    case failed
+    /// The meeting has no `system.m4a`, so there is nothing to diarize.
+    case noAudio
+}
+
 /// One saved meeting: written as `meta.json` inside the folder named `id`.
 struct MeetingMeta: Codable, Equatable, Sendable {
     var schema: Int = 1
@@ -18,6 +34,8 @@ struct MeetingMeta: Codable, Equatable, Sendable {
     var interrupted: Bool
     var participants: [ParticipantSnapshot]
     var model: String
+    /// Diarization job state; nil = old meeting, never queued.
+    var diarization: DiarizationState? = nil
 }
 
 /// One finalized caption, times relative to `startedAt`.

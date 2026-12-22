@@ -21,6 +21,10 @@ final class MeetingsModel {
     /// Injected so tests don't need a CaptionStore.
     @ObservationIgnored let currentMeetingId: () -> String?
 
+    /// The diarization queue driving speaker separation; nil when the model
+    /// runs without one (tests).
+    let diarization: DiarizationQueue?
+
     /// View state for the detail transcript (filter/search), separate from the
     /// live overlay's.
     let ui: OverlayUIState
@@ -31,6 +35,9 @@ final class MeetingsModel {
     /// transcript in memory).
     private(set) var transcript: TranscriptStore?
     private(set) var lines: [MeetingLine] = []
+    /// Participants implied by the selected meeting's `speakers.json`; nil
+    /// when it has none (then `meta.participants` is used as saved).
+    private(set) var speakerParticipants: [ParticipantSnapshot]?
     var titleDraft = ""
     var confirmingDelete = false
     private(set) var errorMessage: String?
@@ -45,10 +52,12 @@ final class MeetingsModel {
     init(
         library: MeetingLibrary,
         currentMeetingId: @escaping () -> String?,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        diarization: DiarizationQueue? = nil
     ) {
         self.library = library
         self.currentMeetingId = currentMeetingId
+        self.diarization = diarization
         self.ui = OverlayUIState(defaults: defaults)
     }
 
@@ -117,9 +126,11 @@ final class MeetingsModel {
 
         selectedId = meta.id
         selectedMeta = meta
-        lines = library.loadLines(id: meta.id)
+        let loaded = library.load(id: meta.id)
+        lines = loaded.lines
+        speakerParticipants = loaded.participants
         let store = TranscriptStore()
-        store.load(meta: meta, lines: lines)
+        store.load(meta: effectiveMeta(meta), lines: lines)
         transcript = store
         titleDraft = meta.title
         confirmingDelete = false
@@ -217,7 +228,101 @@ final class MeetingsModel {
     /// Markdown export of the selected meeting, nil when none is selected.
     func markdown() -> String? {
         guard let meta = selectedMeta else { return nil }
-        return MeetingMarkdown.render(meta: meta, lines: lines)
+        return MeetingMarkdown.render(meta: effectiveMeta(meta), lines: lines)
+    }
+
+    /// The meta as displayed: with the relabelled participants when the
+    /// meeting was diarized, otherwise as saved.
+    private func effectiveMeta(_ meta: MeetingMeta) -> MeetingMeta {
+        var effective = meta
+        if let participants = speakerParticipants {
+            effective.participants = participants
+        }
+        return effective
+    }
+
+    /// The selected meeting's participants as displayed (relabelled when
+    /// diarized).
+    var effectiveParticipants: [ParticipantSnapshot] {
+        guard let meta = selectedMeta else { return [] }
+        return speakerParticipants ?? meta.participants
+    }
+
+    // MARK: - Speaker separation
+
+    /// Sidebar suffix after the duration while separation is queued or
+    /// running (with its percentage once known), or a warning mark when it
+    /// failed; nil when there is nothing to show.
+    func diarizationSuffix(_ meta: MeetingMeta) -> String? {
+        switch meta.diarization {
+        case .pending:
+            return " · Separating speakers…"
+        case .running:
+            if let job = diarization?.progress[meta.id], job.total > 0 {
+                let percent = Int(Double(job.done) / Double(job.total) * 100)
+                return " · Separating speakers… \(percent)%"
+            }
+            return " · Separating speakers…"
+        case .failed:
+            return " · ⚠︎"
+        case .done, .noAudio, nil:
+            return nil
+        }
+    }
+
+    /// Detail banner for the selected meeting's separation state; nil when
+    /// there is nothing to show.
+    struct DiarizationBanner: Equatable {
+        var text: String
+        var showRetry: Bool
+    }
+
+    /// Detail banner for a meeting's separation state; nil when there is
+    /// nothing to show.
+    func diarizationBanner(for meta: MeetingMeta?) -> DiarizationBanner? {
+        guard let meta else { return nil }
+        switch meta.diarization {
+        case .pending, .running:
+            return DiarizationBanner(text: "Separating speakers. Labels update when done.", showRetry: false)
+        case .failed:
+            return DiarizationBanner(text: "Couldn't separate speakers", showRetry: true)
+        case .done, .noAudio, nil:
+            return nil
+        }
+    }
+
+    var diarizationBanner: DiarizationBanner? {
+        diarizationBanner(for: selectedMeta)
+    }
+
+    /// True when the selected meeting can be separated again: it has saved
+    /// audio and no separation job is running or waiting.
+    var canSeparateSpeakers: Bool {
+        guard let meta = selectedMeta, let diarization, !diarization.isWorking else { return false }
+        return FileManager.default.fileExists(
+            atPath: MeetingAudioRecorder.url(for: .them, in: library.folder(for: meta.id)).path)
+    }
+
+    /// Runs speaker separation again on the selected meeting: drops its
+    /// `speakers.json` and enqueues. No-op without a queue or saved audio.
+    func separateSpeakersAgain() {
+        guard let id = selectedId, let diarization else { return }
+        let folder = library.folder(for: id)
+        guard FileManager.default.fileExists(
+            atPath: MeetingAudioRecorder.url(for: .them, in: folder).path)
+        else { return }
+        try? FileManager.default.removeItem(at: MeetingStorage.speakersURL(in: folder))
+        diarization.enqueue(id: id)
+        refresh()
+    }
+
+    /// Called when a meeting finished diarizing: refresh the list, and
+    /// reload the selection so its lines relabel immediately.
+    func diarizationDidChange(id: String) {
+        refresh()
+        if selectedId == id, selectedMeta != nil {
+            select(id)
+        }
     }
 
     /// Puts `markdown()` on `NSPasteboard.general` as `.string`.
@@ -270,6 +375,7 @@ final class MeetingsModel {
         selectedMeta = nil
         transcript = nil
         lines = []
+        speakerParticipants = nil
         titleDraft = ""
         confirmingDelete = false
         errorMessage = nil

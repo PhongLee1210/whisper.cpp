@@ -35,6 +35,10 @@ final class CaptionStore {
     /// Editable title for `lastMeeting`, seeded from it on save and
     /// submitted through `renameLastMeeting(_:)`.
     var meetingTitleDraft = ""
+    /// Set by the app: called with the meeting folder id right after a
+    /// meeting is saved by Stop, so diarization can be queued. Nil when the
+    /// app has not wired a queue (tests).
+    var onMeetingSaved: (@MainActor (String) -> Void)?
 
     /// Speaker-attributed transcript for the caption window. Kept after Stop, cleared on the next Start.
     let transcript = TranscriptStore()
@@ -80,7 +84,9 @@ final class CaptionStore {
         self.ui = OverlayUIState(defaults: defaults)
         defaults.register(defaults: [
             Keys.them: true, Keys.me: true, Keys.overlayVisible: true, Keys.overlayLocked: true,
-            Keys.saveAudio: false,
+            // On by default so diarization has audio to work with. A value
+            // the user already set explicitly still wins, by UserDefaults rules.
+            Keys.saveAudio: true,
         ])
         themEnabled = defaults.bool(forKey: Keys.them)
         meEnabled = defaults.bool(forKey: Keys.me)
@@ -195,6 +201,7 @@ final class CaptionStore {
         lastMeeting = recorder.meta
         if let meeting = lastMeeting {
             meetingTitleDraft = meeting.title
+            onMeetingSaved?(meeting.id)
         }
     }
 

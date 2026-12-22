@@ -14,6 +14,8 @@ enum MeetingsModelSelfTest {
             ("commitTitle trims, keeps and saves; an empty draft restores the old title", commitTitleCheck()),
             ("deleteSelected removes the folder but never the current recording", deleteCheck()),
             ("markdown export and the duration and expiry labels", labelCheck()),
+            ("select and markdown relabel a meeting with speakers.json", relabelCheck()),
+            ("separateSpeakersAgain reruns and the labels reload", separationCheck()),
         ]
 
         var passed = true
@@ -89,11 +91,13 @@ enum MeetingsModelSelfTest {
         )
     }
 
-    /// Creates `<root>/<meta.id>/` holding `meta.json` and `segments.jsonl`.
+    /// Creates `<root>/<meta.id>/` holding `meta.json`, `segments.jsonl` and,
+    /// when given, `speakers.json`.
     @discardableResult
     private static func writeMeeting(
         _ meta: MeetingMeta,
         lines: [MeetingLine] = [],
+        speakers: MeetingSpeakers? = nil,
         root: URL
     ) throws -> URL {
         let folder = root.appendingPathComponent(meta.id, isDirectory: true)
@@ -106,14 +110,19 @@ enum MeetingsModelSelfTest {
         if !data.isEmpty {
             try data.write(to: MeetingStorage.segmentsURL(in: folder))
         }
+        if let speakers {
+            try MeetingStorage.writeSpeakers(speakers, to: folder)
+        }
         return folder
     }
 
     /// Runs `body` with a model over a fresh temp root and a throwaway defaults
     /// suite, both cleaned up afterwards. `current` decides what the model
-    /// treats as the meeting being recorded right now.
+    /// treats as the meeting being recorded right now;
+    /// `makeDiarization` builds the queue the model runs with.
     private static func withModel(
         current: @escaping () -> String? = { nil },
+        makeDiarization: (MeetingLibrary) -> DiarizationQueue? = { _ in nil },
         _ body: (MeetingsModel, URL) throws -> String?
     ) -> String? {
         let root = makeRoot()
@@ -123,16 +132,29 @@ enum MeetingsModelSelfTest {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
+        let library = MeetingLibrary(root: root)
         let model = MeetingsModel(
-            library: MeetingLibrary(root: root),
+            library: library,
             currentMeetingId: current,
-            defaults: defaults
+            defaults: defaults,
+            diarization: makeDiarization(library)
         )
         do {
             return try body(model, root)
         } catch {
             return "fixture threw \(error)"
         }
+    }
+
+    /// Spins the main run loop until `condition` holds or `seconds` pass, so
+    /// the diarization queue's main-actor tasks can advance.
+    private static func waitUntil(_ condition: () -> Bool, seconds: Double = 2) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+        return condition()
     }
 
     private static func folderExists(root: URL, id: String) -> Bool {
@@ -349,5 +371,161 @@ enum MeetingsModelSelfTest {
             }
             return nil
         }
+    }
+
+    // MARK: - diarized loading
+
+    private static func relabelCheck() -> String? {
+        withModel { model, root in
+            let meta = makeMeta(
+                id: "diarized",
+                startedAt: utcDate(2026, 12, 21, 9),
+                endedAt: utcDate(2026, 12, 21, 9, 5),
+                participants: [
+                    ParticipantSnapshot(id: "you", displayName: "You"),
+                    ParticipantSnapshot(id: "remote-2", displayName: "Speaker 2"),
+                ]
+            )
+            // Saved the live way: every remote line "remote-2". The sidecar
+            // says two different voices spoke them.
+            try writeMeeting(meta, lines: [
+                .segment(SegmentLine(t: 0, d: 3, ch: "me", spk: "you", text: "Hello there")),
+                .segment(SegmentLine(t: 5, d: 3, ch: "them", spk: "remote-2", text: "Hi yourself")),
+                .segment(SegmentLine(t: 10, d: 3, ch: "them", spk: "remote-2", text: "Second voice here")),
+            ], speakers: MeetingSpeakers(
+                engine: "fluidaudio-0.18.8-offline",
+                ranAt: utcDate(2026, 12, 21, 9, 6),
+                turns: [
+                    VoiceTurn(s: 5, e: 8, v: "S1"),
+                    VoiceTurn(s: 10, e: 13, v: "S2"),
+                ]
+            ), root: root)
+            model.refresh()
+
+            model.select("diarized")
+            let spks = model.lines.compactMap { line -> String? in
+                if case .segment(let segment) = line, segment.ch == "them" { return segment.spk }
+                return nil
+            }
+            if spks != ["remote-2", "remote-3"] { return "loaded remote spks \(spks)" }
+
+            guard let transcript = model.transcript else { return "no transcript loaded" }
+            if transcript.turns.map(\.speakerId) != ["you", "remote-2", "remote-3"] {
+                return "turn speakers \(transcript.turns.map(\.speakerId))"
+            }
+            if transcript.participant("remote-3")?.displayName != "Speaker 3" {
+                return "remote-3 name \(String(describing: transcript.participant("remote-3")?.displayName))"
+            }
+
+            guard let markdown = model.markdown() else { return "markdown is nil" }
+            if !markdown.contains("**Speaker 3**") { return "markdown lacks Speaker 3 turns" }
+            if !markdown.contains("You, Speaker 2, Speaker 3") {
+                return "markdown summary names missing: \(markdown.prefix(120))"
+            }
+            return nil
+        }
+    }
+
+    // MARK: - speaker separation
+
+    private static func separationCheck() -> String? {
+        let fake = DiarizationQueueSelfTest.FakeDiarizer()
+        var queueBox: DiarizationQueue?
+        let result = withModel(
+            makeDiarization: { library in
+                let queue = DiarizationQueue(
+                    diarizer: fake,
+                    library: library,
+                    isCapturing: { false },
+                    pollInterval: 0.01
+                )
+                queueBox = queue
+                return queue
+            }
+        ) { model, root in
+            // A finished meeting: diarized to two voices on disk.
+            var meta = makeMeta(
+                id: "separate-me",
+                startedAt: utcDate(2026, 12, 21, 9),
+                endedAt: utcDate(2026, 12, 21, 9, 5),
+                participants: [
+                    ParticipantSnapshot(id: "you", displayName: "You"),
+                    ParticipantSnapshot(id: "remote-2", displayName: "Others"),
+                ]
+            )
+            meta.diarization = .done
+            try writeMeeting(meta, lines: [
+                .segment(SegmentLine(t: 0, d: 3, ch: "me", spk: "you", text: "Hello there")),
+                .segment(SegmentLine(t: 5, d: 3, ch: "them", spk: "others", text: "Hi yourself")),
+                .segment(SegmentLine(t: 10, d: 3, ch: "them", spk: "others", text: "Second voice here")),
+            ], speakers: MeetingSpeakers(
+                engine: "fluidaudio-0.18.8-offline",
+                ranAt: utcDate(2026, 12, 21, 9, 6),
+                turns: [
+                    VoiceTurn(s: 5, e: 8, v: "S1"),
+                    VoiceTurn(s: 10, e: 13, v: "S2"),
+                ]
+            ), root: root)
+            // Reruns need saved audio to exist.
+            try Data([0x00]).write(
+                to: root.appendingPathComponent("separate-me/\(MeetingAudioRecorder.systemFileName)"))
+
+            queueBox?.onDiarized = { [weak model] id in
+                model?.diarizationDidChange(id: id)
+            }
+
+            model.refresh()
+            model.select("separate-me")
+
+            // Statuses of meetings that are not the selected one.
+            var pending = makeMeta(id: "pending-x", startedAt: utcDate(2026, 12, 21, 8))
+            pending.diarization = .pending
+            if model.diarizationSuffix(pending) != " · Separating speakers…" {
+                return "pending suffix \(String(describing: model.diarizationSuffix(pending)))"
+            }
+            var running = makeMeta(id: "running-x", startedAt: utcDate(2026, 12, 21, 8))
+            running.diarization = .running
+            if model.diarizationSuffix(running) != " · Separating speakers…" {
+                return "running suffix \(String(describing: model.diarizationSuffix(running)))"
+            }
+            var failed = makeMeta(id: "failed-x", startedAt: utcDate(2026, 12, 21, 8))
+            failed.diarization = .failed
+            if model.diarizationSuffix(failed) != " · ⚠︎" {
+                return "failed suffix \(String(describing: model.diarizationSuffix(failed)))"
+            }
+            if model.diarizationSuffix(meta) != nil {
+                return "done suffix \(String(describing: model.diarizationSuffix(meta)))"
+            }
+            if let banner = model.diarizationBanner {
+                return "done banner \(banner)"
+            }
+            if let banner = model.diarizationBanner(for: failed) {
+                if !banner.showRetry || banner.text != "Couldn't separate speakers" {
+                    return "failed banner \(banner)"
+                }
+            }
+
+            if !model.canSeparateSpeakers { return "canSeparateSpeakers is false while idle" }
+
+            // Rerun with a single voice covering both lines.
+            fake.stub([VoiceTurn(s: 5, e: 13, v: "S9")])
+            model.separateSpeakersAgain()
+
+            let collapsed = {
+                model.speakerParticipants?.map(\.displayName) == ["You", "Speaker 2"]
+                    && model.transcript?.participant("remote-3") == nil
+            }
+            if !waitUntil(collapsed) {
+                return "labels did not reload after the rerun: "
+                    + "\(String(describing: model.speakerParticipants?.map(\.displayName)))"
+            }
+            let spks = model.lines.compactMap { line -> String? in
+                if case .segment(let segment) = line, segment.ch == "them" { return segment.spk }
+                return nil
+            }
+            if spks != ["remote-2", "remote-2"] { return "rerun spks \(spks)" }
+            return nil
+        }
+        return result
     }
 }

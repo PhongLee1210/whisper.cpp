@@ -86,6 +86,14 @@ struct MeetingsView: View {
             .help("Write recap.md next to the transcript: decisions, follow-ups, your promises")
 
             Button {
+                model.separateSpeakersAgain()
+            } label: {
+                Label("Separate Speakers Again", systemImage: "person.2.wave.2")
+            }
+            .disabled(!model.canSeparateSpeakers)
+            .help("Run speaker separation again on this meeting's saved audio")
+
+            Button {
                 model.confirmingDelete = true
             } label: {
                 Label("Delete", systemImage: "trash")
@@ -139,8 +147,12 @@ struct MeetingsSidebar: View {
             ForEach(sections) { section in
                 Section(section.title) {
                     ForEach(section.meetings, id: \.id) { meta in
-                        MeetingRow(meta: meta, expiry: model.expiryLabel(meta, now: Date()))
-                            .tag(meta.id)
+                        MeetingRow(
+                            meta: meta,
+                            expiry: model.expiryLabel(meta, now: Date()),
+                            diarization: model.diarizationSuffix(meta)
+                        )
+                        .tag(meta.id)
                     }
                 }
             }
@@ -183,10 +195,12 @@ private struct RecordingRow: View {
 }
 
 /// One saved meeting: title, start time and duration, with a star when kept
-/// and the draft's expiry otherwise.
+/// and the draft's expiry otherwise. While speaker separation is queued or
+/// running it appends its progress; a failure appends a warning mark.
 private struct MeetingRow: View {
     let meta: MeetingMeta
     let expiry: String?
+    let diarization: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -206,6 +220,14 @@ private struct MeetingRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(meetingClock(meta.startedAt))
             Text(" · \(MeetingsModel.durationLabel(meta))")
+            if let diarization {
+                Text(diarization)
+                    .help(
+                        meta.diarization == .failed
+                            ? "Couldn't separate speakers"
+                            : "Separating speakers"
+                    )
+            }
             if meta.interrupted {
                 Text(" · Interrupted")
                     .foregroundStyle(.tertiary)
@@ -256,6 +278,9 @@ struct MeetingDetail: View {
         } else if let meta = model.selectedMeta {
             VStack(alignment: .leading, spacing: 0) {
                 savedHeader(meta)
+                if let banner = model.diarizationBanner {
+                    diarizationBannerCard(banner)
+                }
                 if let message = model.recapError {
                     Text(message)
                         .font(.caption)
@@ -287,7 +312,7 @@ struct MeetingDetail: View {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(meta.startedAt.formatted(date: .abbreviated, time: .shortened))
                 Text(" · \(MeetingsModel.durationLabel(meta))")
-                let names = meta.participants.map(\.displayName).joined(separator: ", ")
+                let names = model.effectiveParticipants.map(\.displayName).joined(separator: ", ")
                 if !names.isEmpty {
                     Text(" · \(names)")
                 }
@@ -304,6 +329,35 @@ struct MeetingDetail: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 16)
+        .padding(.bottom, 12)
+    }
+
+    /// Separation status below the header: a quiet note with a spinner while
+    /// the job runs, a warning with Retry after a failure.
+    private func diarizationBannerCard(_ banner: MeetingsModel.DiarizationBanner) -> some View {
+        HStack(spacing: 8) {
+            if banner.showRetry {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(DesignTokens.Popover.errorText)
+                Text(banner.text)
+                Spacer(minLength: 8)
+                Button("Retry") {
+                    model.separateSpeakersAgain()
+                }
+                .controlSize(.small)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                Text(banner.text)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 12))
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05))
+        )
+        .padding(.horizontal, 20)
         .padding(.bottom, 12)
     }
 

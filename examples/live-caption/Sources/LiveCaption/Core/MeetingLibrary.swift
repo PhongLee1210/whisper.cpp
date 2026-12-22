@@ -71,9 +71,27 @@ final class MeetingLibrary {
         root.appendingPathComponent(id, isDirectory: true)
     }
 
-    /// All lines of the meeting's `segments.jsonl`; a missing file reads as empty.
+    /// Lines of one saved meeting, relabelled when its `speakers.json` sidecar
+    /// exists, plus the participants those labels imply. This is the single
+    /// load choke point: `segments.jsonl` is never rewritten, and every
+    /// display path (`TranscriptStore.load`, the Meetings window, Copy as
+    /// Markdown) relabels through here, so the relabel can be undone and
+    /// rerun by deleting the sidecar. `participants` is nil when there is no
+    /// sidecar, meaning callers keep `meta.participants` as saved.
+    func load(id: String) -> (lines: [MeetingLine], participants: [ParticipantSnapshot]?) {
+        let folder = folder(for: id)
+        let lines = MeetingStorage.readLines(in: folder)
+        guard let speakers = MeetingStorage.readSpeakers(in: folder) else {
+            return (lines, nil)
+        }
+        let relabelled = SpeakerRelabeler.apply(lines: lines, turns: speakers.turns)
+        return (relabelled.lines, relabelled.participants)
+    }
+
+    /// `load(id:).lines`: all lines of the meeting's `segments.jsonl`
+    /// (relabelled when diarized); a missing file reads as empty.
     func loadLines(id: String) -> [MeetingLine] {
-        MeetingStorage.readLines(in: folder(for: id))
+        load(id: id).lines
     }
 
     /// Writes the meta atomically and updates or inserts it in `meetings`,
