@@ -1,0 +1,4 @@
+{"ch":"them","d":6.0,"spk":"anna","t":0.0,"text":"The main problem is the sync service. We can patch it in three weeks or rebuild it on the new queue."}
+{"ch":"them","d":5.0,"spk":"anna","t":10.0,"text":"I need a recommendation from the platform side. Should we patch now or go with the rebuild?"}
+{"ch":"me","d":4.0,"spk":"you","t":63.0,"text":"I'll update the board and share the checklist by Friday."}
+{"ch":"them","d":5.0,"spk":"ben","t":120.0,"text":"So let's wrap up: we rebuild, and Anna owns the migration script."}

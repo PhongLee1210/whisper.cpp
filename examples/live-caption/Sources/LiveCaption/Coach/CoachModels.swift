@@ -56,6 +56,15 @@ enum CoachSource: String, Sendable {
     case rules = "rules"
 }
 
+/// One note item as the card shows it: the item plus whether your own
+/// speech already covered it (auto-marked).
+struct CardNoteItem: Sendable, Equatable, Identifiable {
+    let item: NoteItem
+    let likelyRaised: Bool
+
+    var id: String { item.id }
+}
+
 /// Everything the coach panel shows for one hotkey press.
 struct CoachCard: Sendable, Equatable {
     var analysis: CoachAnalysis
@@ -66,4 +75,17 @@ struct CoachCard: Sendable, Equatable {
     /// Seconds of the others' talk the card was built from.
     var coveredSeconds: Double
     var source: CoachSource
+
+    // v2: the move layer.
+    /// The playbook's moves, in chip order.
+    var moves: [MoveID] = []
+    /// The move this card is built for.
+    var move: MoveID = .answer
+    /// The selector's suggestion; its chip carries a dot.
+    var suggested: MoveID = .answer
+    /// The note item the move quotes, when one was chosen.
+    var item: NoteItem? = nil
+    /// Up to 3 note items for the card strip (open, undone or auto-marked),
+    /// risks first; a click toggles raised.
+    var openItems: [CardNoteItem] = []
 }

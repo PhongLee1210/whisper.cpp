@@ -21,6 +21,9 @@ enum Entry {
         if let i = args.firstIndex(of: "--coach-file"), i + 1 < args.count {
             CoachCLI.run(path: args[i + 1])
         }
+        if let i = args.firstIndex(of: "--recap"), i + 1 < args.count {
+            RecapCLI.run(folder: args[i + 1])
+        }
         if let i = args.firstIndex(of: "--probe-speaker") {
             SpeakerProbeCLI.run(arguments: Array(args[(i + 1)...]))
         }

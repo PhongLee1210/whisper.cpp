@@ -98,6 +98,17 @@ enum PhraseCatalog {
         p(73, "Thank you for …", [.close], ["thanks", "presentation", "share", "explain"], "Thank you for walking us through the numbers."),
         p(44, "I'd be grateful if …", [.close, .propose], ["help", "send", "share"], "I'd be grateful if you could send the slides."),
         p(0, "So, in short, …", [.close], [], "So, in short, yes, but not before May."),
+
+        // Move stems (v2): openers for the proactive moves. Original to this app.
+        p(0, "Can I add one thing? …", [.open], ["add", "item", "topic", "bring"], "Can I add one thing? The cache doubles warm-up time."),
+        p(0, "One risk I want to flag is …", [.open, .soften], ["risk", "flag", "concern", "issue"], "One risk I want to flag is the failover being untested."),
+        p(0, "If that happens, …", [.organize], ["if", "happen", "worst", "fail"], "If that happens, the launch slips a week."),
+        p(0, "What I need is …", [.propose], ["need", "help", "support", "ask"], "What I need is one more engineer for two days."),
+        p(0, "I agree that …, but …", [.soften, .organize], ["agree", "but", "concern", "however"], "I agree that it's cheaper, but the delay costs more."),
+        p(0, "I'd like to propose …", [.propose, .open], ["propose", "suggest", "plan", "idea"], "I'd like to propose shipping behind a flag."),
+        p(0, "Let me play back what we agreed: …", [.restate, .close], ["agree", "decide", "recap", "summary"], "Let me play back what we agreed: one owner per item."),
+        p(0, "We're currently blocked on …", [.soften], ["block", "stuck", "wait", "delay"], "We're currently blocked on the vendor's API key."),
+        p(0, "Before we move on, …", [.open, .close], ["next", "move", "before", "wait"], "Before we move on, the migration still needs an owner."),
     ]
 
     static func pattern(stem: String) -> PhrasePattern? {

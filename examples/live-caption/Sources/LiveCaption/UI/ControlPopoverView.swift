@@ -3,6 +3,10 @@ import SwiftUI
 
 struct ControlPopoverView: View {
     var store: CaptionStore
+    /// The current meeting note; the caption under the note button shows its
+    /// playbook and item count.
+    var notes: NoteStore
+    let playbooks: [Playbook]
 
     @Environment(\.openWindow) private var openWindow
 
@@ -76,7 +80,13 @@ struct ControlPopoverView: View {
                 }
 
                 Spacer(minLength: 8)
+
+                GlassGroup {
+                    noteButton
+                }
             }
+
+            noteCaption
 
             messageSlot
 
@@ -104,6 +114,29 @@ struct ControlPopoverView: View {
         }
         .padding(DesignTokens.Popover.padding)
         .frame(width: DesignTokens.Popover.width)
+    }
+
+    /// Opens the note window (the same draft the coach reads).
+    private var noteButton: some View {
+        Button {
+            openWindow(id: "note")
+        } label: {
+            Label("Meeting note…", systemImage: "note.text")
+        }
+        .buttonStyle(GlassPillButtonStyle())
+        .help("Write the meeting note the coach reads (⌃⌥K during the meeting)")
+    }
+
+    /// The note's playbook and item count; hidden when the note is blank.
+    @ViewBuilder
+    private var noteCaption: some View {
+        if !notes.isBlank {
+            let note = notes.parsed
+            let title = playbooks.first { $0.id == note.playbookID }?.title ?? "No playbook"
+            Text("\(title) · \(note.items.count) items")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var header: some View {

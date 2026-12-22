@@ -35,6 +35,13 @@ final class MeetingsModel {
     var confirmingDelete = false
     private(set) var errorMessage: String?
 
+    // Recap state: built on demand, shown below the meeting header.
+    private(set) var recap: String?
+    private(set) var recapRunning = false
+    private(set) var recapProgress: String?
+    private(set) var recapError: String?
+    @ObservationIgnored private var recapTask: Task<Void, Never>?
+
     init(
         library: MeetingLibrary,
         currentMeetingId: @escaping () -> String?,
@@ -117,7 +124,59 @@ final class MeetingsModel {
         titleDraft = meta.title
         confirmingDelete = false
         errorMessage = nil
+        loadRecap()
         ui.reset()
+    }
+
+    /// Shows the meeting's existing recap.md, if it was ever written.
+    private func loadRecap() {
+        recapError = nil
+        recapProgress = nil
+        guard let meta = selectedMeta else {
+            recap = nil
+            return
+        }
+        let url = library.folder(for: meta.id).appendingPathComponent("recap.md")
+        recap = (try? String(contentsOf: url, encoding: .utf8)) ?? nil
+    }
+
+    /// Builds the recap for the selected meeting and overwrites its
+    /// recap.md. Progress per chunk; a model error leaves the rules' part.
+    func runRecap() {
+        guard let meta = selectedMeta, !recapRunning else { return }
+        recapTask?.cancel()
+        let folder = library.folder(for: meta.id)
+        recapRunning = true
+        recapError = nil
+        recapProgress = nil
+        recap = nil
+        recapTask = Task { [weak self] in
+            let model: CoachModel?
+            switch OnDeviceCoach.make() {
+            case let .success(found):
+                model = found
+            case let .failure(reason):
+                model = nil
+                self?.recapError = "recap: \(reason.text) — rules only"
+            }
+            if let text = await Recapper.recap(folder: folder, model: model, progress: { [weak self] current, total in
+                Task { @MainActor [weak self] in
+                    self?.recapProgress = "chunk \(current) of \(total)"
+                }
+            }) {
+                do {
+                    try Recapper.write(text, to: folder)
+                    self?.recap = text
+                    self?.recapError = nil
+                } catch {
+                    self?.recapError = error.localizedDescription
+                }
+            } else {
+                self?.recapError = "no transcript to recap in \"\(meta.title)\""
+            }
+            self?.recapProgress = nil
+            self?.recapRunning = false
+        }
     }
 
     /// Commits the title draft. The trimmed draft becomes the meeting's title
@@ -214,6 +273,9 @@ final class MeetingsModel {
         titleDraft = ""
         confirmingDelete = false
         errorMessage = nil
+        recap = nil
+        recapError = nil
+        recapProgress = nil
         ui.reset()
     }
 }

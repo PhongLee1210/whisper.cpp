@@ -1,0 +1,7 @@
+Ben: Morning. Quick round. Anna, where are we on the checkout fix?
+Anna: Done and in staging. Next I'm on the email template.
+Ben: Good. What about you?
+Me: I finished the cache tests yesterday. Next is the migration script. I'm blocked on the review permissions.
+Ben: Okay. Any risks before Friday?
+Anna: The payment sandbox credentials expire Friday, that's still open.
+Ben: We need this done soon. Alright, let's wrap up: action items are the email template and the migration script.

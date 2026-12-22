@@ -165,7 +165,31 @@ enum Snapshot {
         }
     }
 
-    /// Coach card over a short decision talk, rules only (no model in snapshots).
+    /// The sample meeting note: a design review with one risk the user's own
+    /// speech already covered.
+    static let noteText = """
+    playbook: design-review
+    # Goals
+    - Recommend one option for the sync service
+    # Risks
+    - Warm-up time doubles first requests
+    # Questions to ask
+    - Who owns the migration script?
+    """
+
+    /// A note store in the throwaway snapshot folder, never the user's.
+    static func snapshotNotes() -> NoteStore {
+        NoteStore(root: meetingsRoot, text: noteText)
+    }
+
+    /// Playbooks without any user overrides, for popover and window snapshots.
+    static func snapshotPlaybooks() -> [Playbook] {
+        PlaybookLibrary(userRoot: meetingsRoot.appendingPathComponent("no-playbooks")).all()
+    }
+
+    /// Coach card over a short decision talk with a meeting note: chip row,
+    /// open items (one auto-marked by the user's own speech), rules only (no
+    /// model in snapshots).
     static func coachSnapshot(dir: String) {
         let transcript = TranscriptStore()
         transcript.begin(at: 0)
@@ -179,9 +203,41 @@ enum Snapshot {
             let start = Double(index) * 20
             transcript.applyCommit(.them, text: line, segment: SegmentTime(start: start, end: start + 18), speaker: anna)
         }
-        let coach = CoachState(transcript: transcript, modelFactory: { .failure(.message("snapshot")) })
+        // One of the user's own turns, so the agenda auto-marks a covered item.
+        transcript.applyCommit(
+            .me,
+            text: "On the warm-up side, the first requests already double after a deploy.",
+            segment: SegmentTime(start: 70, end: 78),
+            speaker: RosterEntry.you
+        )
+
+        let notes = snapshotNotes()
+        let agenda = AgendaTracker()
+        agenda.reset(items: notes.parsed.items, sessionStart: 0)
+        agenda.autoMark(myUtterances: CoachState.utterances(from: transcript), items: notes.parsed.items)
+
+        let coach = CoachState(
+            transcript: transcript,
+            notes: notes,
+            agenda: agenda,
+            playbooks: PlaybookLibrary(userRoot: meetingsRoot.appendingPathComponent("no-playbooks")),
+            modelFactory: { .failure(.message("snapshot")) }
+        )
         coach.refresh()
         png(CoachCardView(coach: coach, hotKeyLabel: "⌃⌥K"), NSSize(width: CoachCardView.width, height: 200), "\(dir)/coach-card.png", dark: true)
+    }
+
+    /// The note window: playbook picked, template inserted, one item typed.
+    static func noteSnapshot(dir: String) {
+        let notes = snapshotNotes()
+        let playbooks = PlaybookLibrary(userRoot: meetingsRoot.appendingPathComponent("no-playbooks")).all()
+        png(
+            NoteWindowView(notes: notes, playbooks: playbooks)
+                .background(Color(nsColor: .windowBackgroundColor)),
+            NSSize(width: 560, height: 660),
+            "\(dir)/note-window.png",
+            fixedHeight: true
+        )
     }
 
     static func run(dir: String) async {
@@ -192,9 +248,11 @@ enum Snapshot {
         let store = CaptionStore(engine: engine, defaults: d, recorder: MeetingRecorder(root: meetingsRoot))
         let popover = NSSize(width: DesignTokens.Popover.width, height: 300)
 
+        let notes = snapshotNotes()
+        let playbooks = PlaybookLibrary(userRoot: meetingsRoot.appendingPathComponent("no-playbooks")).all()
         func popoverPNG(_ name: String, dark: Bool = false) {
             png(
-                ControlPopoverView(store: store)
+                ControlPopoverView(store: store, notes: notes, playbooks: playbooks)
                     .background(Color(nsColor: .windowBackgroundColor))
                     .environment(\.forcesGlassFallback, true),
                 popover,
@@ -214,6 +272,7 @@ enum Snapshot {
         await store.stop()
         popoverPNG("popover-nosource.png")
         coachSnapshot(dir: dir)
+        noteSnapshot(dir: dir)
 
         // The meeting just saved by Stop: say one line, stop, show the row.
         store.themEnabled = true; store.meEnabled = true

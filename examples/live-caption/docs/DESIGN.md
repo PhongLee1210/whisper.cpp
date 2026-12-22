@@ -215,15 +215,73 @@ Browse, rename, keep, export and delete saved meetings. Opened from **Meetings�
 - Sidebar sections: Today / Yesterday / Earlier, newest first. A row shows the title, start time and duration, ★ when kept, otherwise "Expires in Nd" (or "Expires today"; abbreviated "6d" in the diagram), and "Interrupted" when the app quit mid-meeting.
 - While capturing, the current meeting is pinned on top as "Recording…". Selecting it shows the live transcript, read-only. When it stops, it moves into the list as a saved meeting.
 - Detail: the title is editable; Return commits it and marks the meeting kept. Below it: date, duration, participants, then the transcript (`TranscriptList(isLive: false)`, the same rows as the live log) with gap rows "── gap m:ss ──".
-- Toolbar (saved meeting selected only): Keep, Copy as Markdown, Reveal in Finder, Delete (confirmation dialog). The current recording can't be deleted.
+- Toolbar (saved meeting selected only): Keep, Copy as Markdown, Reveal in Finder, Recap (writes recap.md), Delete (confirmation dialog). The current recording can't be deleted.
 - Only the selected meeting's transcript is loaded. The list reads only each `meta.json`.
 
 ### Storage and retention
 
-- `~/Documents/Meetings/<yyyy-MM-dd_HHmm_xxxx>/` per meeting: `meta.json` (title, start, end, kept, interrupted, participants, model; written atomically) and `segments.jsonl` (one line per finalized caption or capture gap, appended as it is committed, so a crash loses at most the line being transcribed).
+- `~/Documents/Meetings/<yyyy-MM-dd_HHmm_xxxx>/` per meeting: `meta.json` (title, start, end, kept, interrupted, participants, model; written atomically) and `segments.jsonl` (one line per finalized caption or capture gap, appended as it is committed, so a crash loses at most the line being transcribed). The coach adds `note.md` (the meeting note, attached at captions start), `agenda.json` (which note items were raised) and, on demand, `recap.md`.
 - New meetings are **drafts**. Drafts older than 7 days are deleted at the next launch. Renaming or pressing Keep makes a meeting **kept**; kept meetings are never deleted automatically.
 - At launch, before any capture: meetings without an end time are closed as Interrupted (end = last recorded line), then expired drafts are purged.
 - Audio is never written to disk, only text.
+
+## 4c. Screen D — Meeting note window
+
+### Purpose
+
+Write the meeting note before the meeting: goals, your status, risks, questions to raise. The coach reads this note, and a playbook named in its header picks the card's moves. Opened from **Meeting note…** in the popover (\`Window("Meeting note", id: "note")\`, 540 × 620 default).
+
+### Layout
+
+```text
+┌ Meeting note ─────────────────────────────────────────────────┐
+│ [Design review ▾] [⧉ Insert template]              [🗑 Clear] │
+│ ───────────────────────────────────────────────────────────── │
+│ # Goals                                                        │
+│ - Recommend one option for the sync service                    │
+│ # Risks                                                        │
+│ - Warm-up time doubles first requests                          │
+│ ───────────────────────────────────────────────────────────── │
+│ ⓘ Saved automatically. Design review · 3 items · the coach…   │
+└────────────────────────────────────────────────────────────────┘
+```
+
+### Behavior
+
+- One Markdown draft, \`~/Documents/Meetings/note-draft.md\`, saved 0.5 s after the last keystroke. It survives the meeting (recurring meetings reuse it) until Clear.
+- The playbook picker writes the note's first line (\`playbook: <id>\`): one source of truth for which playbook the coach uses.
+- "Insert template" copies the playbook's template section into the note; a non-empty note is asked first.
+- When captions start, the note is also attached to the meeting folder as \`note.md\` and kept in sync while captions run.
+- Playbooks: six built-ins (standup, design review, 1:1, incident, planning, interview). Markdown files in \`~/Documents/Meetings/Playbooks/\` override a built-in with the same id; a file without front matter becomes a generic playbook named after the file.
+
+## 4d. Coach card (⌃⌥K): moves and note items
+
+The reply coach card (dark, 380 pt, non-activating panel) gains a chip row and a note strip above the v1 sections:
+
+```text
+┌ Reply coach                          last 29 s · on-device  ⟳  ✕ ┐
+│ ●Answer  Clarify  Flag risk  Push back  Propose  Wrap up        │
+│ YOUR NOTE                                                        │
+│ ✓ Warm-up time doubles first requests                            │
+│ ○ Who owns the migration script?                                 │
+│ THEY ASKED   And who owns the migration script?                 │
+│ … key points, outline with stems, say-it-again (v1 sections) …  │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+- Chips: the playbook's moves; the suggested one carries a dot, the current one is filled. A click rebuilds the card for that move; the panel never takes focus from the meeting app (the hosting view accepts the first mouse).
+- The suggested move is picked by rules, in order: a question put to you → Answer; wrap cues in the last 60 s → Wrap up; an open note item overlapping the last 90 s of talk → Flag risk or Raise item with that item; vague-term cues → Clarify; otherwise the playbook's default. Push back is only ever picked.
+- Each move's outline quotes your own note item ("1. Risk — your risk: warm-up time doubles first requests"); the card never invents content.
+- Note strip: up to 3 open items, risks first. Your own speech auto-marks an item "likely raised" (at least half its content words within a 30 s window of your talking); one click undoes the mark, a click on an open item marks it raised. Marks are saved to \`<meeting>/agenda.json\`.
+- The note adds at most 600 characters to the model's input, keeping the 4k context.
+
+## 4e. Recap
+
+After the meeting, the Meetings window's **Recap** button writes \`<meeting>/recap.md\`:
+
+- Decisions, follow-ups with owners, and your promises. The model summarizes the transcript one chunk at a time (~2000 chars, cut at turn boundaries); your own "I'll…" sentences are found by rule; every model line is grounded against the transcript and deduplicated across chunks. There is no second model pass.
+- The prep items you raised (with timestamps) and the ones you did not raise.
+- Re-running overwrites the file. Progress shows per chunk ("Recap · chunk 3 of 7"); the recap appears as a card above the transcript.
 
 ## 5. Interaction states
 

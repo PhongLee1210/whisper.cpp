@@ -121,18 +121,34 @@ Source layout:
 | `Sources/LiveCaption/Engine` | Audio capture, utterance buffering, whisper calls |
 | `Sources/LiveCaption/Engine/SpeakerVision` | Meeting window capture, active-ring detection, name OCR (prototype) |
 | `Sources/LiveCaption/Core` | Models, `TranscriptStore`, `SpeakerResolver`, participant layout rules, self-tests |
-| `Sources/LiveCaption/Coach` | Reply coach agents, phrase catalog, `--coach-file` harness, self-tests |
-| `Sources/LiveCaption/UI` | Menu bar popover, overlay panel, `UI/Speaker/` views, `UI/Coach/` panel + hotkey |
+| `Sources/LiveCaption/Coach` | Coach agents, phrase catalog, meeting note + playbooks, moves, agenda, recap, CLI harness, self-tests |
+| `Sources/LiveCaption/UI` | Menu bar popover, overlay panel, `UI/Speaker/` views, `UI/Coach/` panel + hotkey, `UI/Note/` note window |
 | `docs/` | UI spec (`DESIGN.md`, `GlassCompact.dc.html`) and README images |
 
-## Reply coach (⌃⌥K)
+## Meeting coach (⌃⌥K)
 
-After a long presentation, press **⌃⌥K** to get help *structuring* your reply. Press again (or ✕) to close. The coach never writes the answer: every suggestion is a sentence stem with "…" left for your own words.
+**Before the meeting**, write one meeting note in the note window (**Meeting note…** in the popover): goals, your status, risks, questions to raise. A playbook in the note header picks the moves — six built-ins (standup, design review, 1:1, incident, planning, interview) plus your own Markdown files in `~/Documents/Meetings/Playbooks/` (same id replaces the built-in).
+
+**During the meeting**, press **⌃⌥K** for a card with a suggested *move*: Answer, Update, Raise item, Flag risk, Clarify, Push back, Propose, Wrap up. Click a chip to switch moves; Teams keeps focus. The card's outline quotes your own note items ("1. Risk — your risk: warm-up time doubles first requests"), so it never writes your answer. Your own speech auto-marks prep items "likely raised"; one click undoes the mark.
+
+**After the meeting**, the Meetings window's **Recap** button writes `recap.md` next to the transcript: decisions, follow-ups with owners, your promises, and the prep items you didn't raise.
 
 ```
-transcript ─► Listener ─► Analyst ──► Planner ─┐
-                     └──► Rephraser ───────────┴─► Guard ─► card
+Note window ─► NoteStore ─┐
+                          ├─ ⌃⌥K: rules suggest a move ─► outline ─► model refines ─► card
+transcript ─► Listener ───┘        └─ tracks which items you raised ─► Recap
 ```
+
+| Agent | Kind | Job |
+|---|---|---|
+| Listener (`CoachContext`) | rules | The others' talk since you last spoke (or before your last turn), trimmed to ~2,400 chars |
+| Move selector | rules | The suggested move from the talk and your open note items (question → Answer, wrap cues → Wrap up, overlapping risk → Flag risk, …) |
+| Agenda tracker | rules | Marks note items your own speech covers (≥50 % of content words in a 30 s window); manual clicks always win; saved to `agenda.json` |
+| Analyst | on-device model + rules | Their question, key points, options named, and the answer shape (opinion, explain, compare, decide, status, clarify); reads ≤600 chars of your note |
+| Planner | rules | The move's outline (or the v1 answer shapes), two stems per step; the item step quotes your note |
+| Rephraser | on-device model + rules | 3 short openings to say your own last turn again; or stems to restate their question |
+| Guard | rules | Keeps openings ≤ 8 words with one slot, rejects finished sentences, drops points whose words were not said (transcript or note) |
+| Recapper | on-device model + rules | `recap.md` per ~2000-char chunk: decisions, follow-ups, promises ("I'll…" found by rule), raised and missed prep items |
 
 | Agent | Kind | Job |
 |---|---|---|
@@ -146,6 +162,8 @@ transcript ─► Listener ─► Analyst ──► Planner ─┐
 - The rules card shows at once; the model refines it in about 2–7 s.
 - Phrase stems follow pattern titles from basicenglishspeaking.com's "100 common phrases and sentence patterns" list; all example sentences are original.
 - Try it without a meeting: `.build/debug/LiveCaption --coach-file scripts/fixtures/coach/long-presentation.txt` (add `--rules` to skip the model).
+- With a meeting note and a picked move: `.build/debug/LiveCaption --coach-file scripts/fixtures/coach/design-review.txt --note scripts/fixtures/coach/design-review-note.md --move risk --rules`.
+- Recap a saved meeting: `.build/debug/LiveCaption --recap scripts/fixtures/coach/recap-meeting --write`.
 
 ## Developer commands
 
@@ -172,7 +190,8 @@ Without Xcode, the SwiftUI macros `@State`, `#Preview` and `@Entry` don't compil
 
 - Audio is transcribed on the device. Nothing is uploaded.
 - Meeting transcripts (text only, never audio) are saved under `~/Documents/Meetings`. Drafts are deleted after 7 days. Delete any meeting from the Meetings window.
-- The reply coach runs Apple's on-device model; the transcript is not sent anywhere.
+- The reply coach and the recap run Apple's on-device model; the transcript and the note are not sent anywhere.
+- The meeting note, agenda and recap stay in `~/Documents/Meetings` next to the transcripts.
 - The speaker probe reads meeting window pixels in memory. It writes frames to disk only with `--dump`, which is meant for calibration.
 
 ## AI disclosure

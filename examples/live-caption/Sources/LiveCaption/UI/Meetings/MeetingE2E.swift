@@ -60,8 +60,10 @@ enum MeetingE2E {
         await store.stop()
         guard let saved = store.lastMeeting else { finish("no meeting saved after Stop") }
 
-        Snapshot.png(ControlPopoverView(store: store),
-                     NSSize(width: DesignTokens.Popover.width, height: 300), "\(dir)/popover-saved.png")
+        Snapshot.png(
+            ControlPopoverView(store: store, notes: Snapshot.snapshotNotes(), playbooks: Snapshot.snapshotPlaybooks()),
+            NSSize(width: DesignTokens.Popover.width, height: 300), "\(dir)/popover-saved.png"
+        )
 
         model.refresh()
         model.select(saved.id)

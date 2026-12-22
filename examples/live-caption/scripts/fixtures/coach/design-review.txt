@@ -1,0 +1,10 @@
+Anna: Thanks everyone for joining. Today we review the new cache layer for the web app.
+Anna: The main problem is the sync service. It was built for ten thousand users and we now have sixty thousand.
+Ben: Right. The first request after deploy is slow, something about warm-up time.
+Anna: We can patch the current service, about three weeks, or rebuild it on the new queue, about two months.
+Ben: What about the API surface? Mobile depends on it.
+Anna: The rebuild keeps the API stable. The patch would need a small breaking change.
+Anna: So I need a recommendation from the platform side. What do you think about the migration?
+Me: I'll need a day to check the mobile client, but the rebuild sounds safer for the API.
+Anna: Good. And who owns the migration script?
+Ben: I can draft it next sprint, so let's wrap up and list the action items.

@@ -1,0 +1,24 @@
+{
+  "endedAt" : "2026-12-22T09:31:00Z",
+  "id" : "2026-12-22_0930_a1b2",
+  "interrupted" : false,
+  "kept" : true,
+  "model" : "tiny.en",
+  "participants" : [
+    {
+      "displayName" : "You",
+      "id" : "you"
+    },
+    {
+      "displayName" : "Anna",
+      "id" : "anna"
+    },
+    {
+      "displayName" : "Ben",
+      "id" : "ben"
+    }
+  ],
+  "schema" : 1,
+  "startedAt" : "2026-12-22T09:30:00Z",
+  "title" : "Sync service review"
+}

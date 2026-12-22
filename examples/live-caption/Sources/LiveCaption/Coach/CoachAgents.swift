@@ -13,6 +13,7 @@ enum Analyst {
     static let instructions = """
     You help a listener in a live meeting get ready to reply in English. \
     You read what the other people said and describe it. \
+    You may also read the listener's own meeting note and use it for POINT lines when it fits the talk. \
     You never write the reply and never say what the listener should answer.
     Reply with only these lines:
     QUESTION: <the main question put to the listener, or none>
@@ -21,18 +22,24 @@ enum Analyst {
     OPTION: <one choice the speakers named, with its cost, under 14 words>
     Write 2 to 4 POINT lines, the most needed first. \
     Write one OPTION line per choice named; none if no choices were named. \
-    Use only facts the speakers said.
+    Use only facts the speakers said or the listener's note.
     """
 
-    static func prompt(_ context: CoachContext) -> String {
-        "What the other people said:\n\(context.promptText)"
+    /// The prompt, optionally with a note excerpt (at most 600 chars) so the
+    /// total stays within the on-device model's context.
+    static func prompt(_ context: CoachContext, noteExcerpt: String? = nil) -> String {
+        var prompt = "What the other people said:\n\(context.promptText)"
+        if let noteExcerpt, !noteExcerpt.isEmpty {
+            prompt += "\n\nThe listener's meeting note:\n\(noteExcerpt)"
+        }
+        return prompt
     }
 
     /// Reads the model's line format. Unknown lines are ignored; a missing or unknown
     /// SHAPE falls back to the rules' guess. Lines whose words are mostly not in
-    /// `source` are dropped as made up. A question the rules found verbatim wins over
+    /// the `sources` (transcript, note) are dropped as made up. A question the rules found verbatim wins over
     /// the model's paraphrase.
-    static func parse(_ output: String, fallback: CoachAnalysis, source: String) -> CoachAnalysis {
+    static func parse(_ output: String, fallback: CoachAnalysis, sources: [String]) -> CoachAnalysis {
         var question: String?
         var shape: AnswerShape?
         var points: [String] = []
@@ -50,14 +57,14 @@ enum Analyst {
                 let word = value.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
                 shape = AnswerShape(rawValue: word)
             case "POINT":
-                if let point = Guard.keyPoint(value), Guard.isGrounded(point, in: source) { points.append(point) }
+                if let point = Guard.keyPoint(value), Guard.isGrounded(point, sources: sources) { points.append(point) }
             case "OPTION":
-                if let option = Guard.keyPoint(value), Guard.isGrounded(option, in: source) { options.append(option) }
+                if let option = Guard.keyPoint(value), Guard.isGrounded(option, sources: sources) { options.append(option) }
             default:
                 continue
             }
         }
-        if let found = question, !Guard.isGrounded(found, in: source) { question = nil }
+        if let found = question, !Guard.isGrounded(found, sources: sources) { question = nil }
         return CoachAnalysis(
             question: fallback.question ?? question,
             shape: shape ?? fallback.shape,
@@ -211,6 +218,36 @@ enum Planner {
             return OutlineStep(label: step.label, hint: step.hint, stems: stems)
         }
     }
+
+    /// Outline for a move. `answer` keeps the v1 shapes; every other move uses
+    /// its `Move` steps, and the step that quotes the note item shows the item
+    /// text instead of the static hint ("Your risk: cache warm-up time"), so
+    /// the card never invents content. Playbook stems lead the first step.
+    static func outline(
+        move: MoveID,
+        item: NoteItem?,
+        shape: AnswerShape,
+        talk: String,
+        playbookStems: [String] = []
+    ) -> [OutlineStep] {
+        guard move != .answer else { return outline(shape, talk: talk) }
+        var used: Set<String> = []
+        var result: [OutlineStep] = []
+        for (index, step) in Move.of(move).steps.enumerated() {
+            var stems: [String]
+            if index == 0, !playbookStems.isEmpty {
+                let picked = PhraseCatalog.pick(step.role, for: talk, limit: 2, excluding: used.union(playbookStems))
+                    .map(\.stem)
+                stems = Array(Guard.dedupe(playbookStems + picked).prefix(3))
+            } else {
+                stems = PhraseCatalog.pick(step.role, for: talk, limit: 2, excluding: used).map(\.stem)
+            }
+            used.formUnion(stems)
+            let hint = step.quotesItem && item != nil ? "your \(item!.kind.noteLabel): \(item!.text)" : step.hint
+            result.append(OutlineStep(label: step.label, hint: hint, stems: stems))
+        }
+        return result
+    }
 }
 
 // MARK: - Rephraser
@@ -304,7 +341,8 @@ enum Guard {
         return words.prefix(maxPointWords).joined(separator: " ") + " …"
     }
 
-    private static let stopwords: Set<String> = [
+    /// Content-word stopwords, shared with the agenda tracker and selector.
+    static let stopwords: Set<String> = [
         "the", "and", "that", "this", "with", "from", "have", "were", "they", "their", "about",
         "will", "would", "could", "should", "what", "when", "which", "there", "been", "into", "than",
         "more", "some", "very", "also", "just", "your", "ours", "them", "then", "does",
@@ -321,6 +359,17 @@ enum Guard {
         return Double(hits) / Double(content.count) >= 0.6
     }
 
+    /// Content words of `text`: tokens of 4+ letters that are not stopwords.
+    static func contentWords(_ text: String) -> [String] {
+        PhraseCatalog.tokenize(text).filter { $0.count >= 4 && !stopwords.contains($0) }
+    }
+
+    /// Grounding against several sources (transcript, note): the line must be
+    /// grounded in one of them.
+    static func isGrounded(_ line: String, sources: [String]) -> Bool {
+        sources.contains { isGrounded(line, in: $0) }
+    }
+
     static func dedupe(_ lines: [String]) -> [String] {
         var seen: Set<String> = []
         return lines.filter { seen.insert($0.lowercased()).inserted }
@@ -335,16 +384,71 @@ protocol CoachModel: Sendable {
 
 enum CoachPipeline {
     /// Rules only: instant, works without Apple Intelligence.
-    static func rulesCard(_ context: CoachContext) -> CoachCard {
+        /// Note context for one card build: the parsed note, the items that are
+    /// still open (not raised, risks first), and up to 3 items for the card's
+    /// strip with their auto-mark state.
+    struct NoteInput: Sendable, Equatable {
+        let parsed: ParsedNote
+        let openItems: [NoteItem]
+        let stripItems: [CardNoteItem]
+    }
+
+    /// The note as the model reads it: the chosen item first, then the other
+    /// open items. Capped so the 4k context keeps room for the transcript.
+    static let noteExcerptLimit = 600
+
+    static func noteExcerpt(item: NoteItem?, openItems: [NoteItem]) -> String? {
+        var lines: [String] = []
+        if let item {
+            lines.append("\(item.kind.noteLabel): \(item.text)")
+        }
+        for open in openItems where open.id != item?.id {
+            lines.append("\(open.kind.noteLabel): \(open.text)")
+        }
+        guard !lines.isEmpty else { return nil }
+        var text = lines.joined(separator: "\n")
+        if text.count > noteExcerptLimit {
+            var kept: [String] = []
+            var used = 0
+            for line in lines {
+                if used + line.count + 1 > noteExcerptLimit { break }
+                kept.append(line)
+                used += line.count + 1
+            }
+            text = kept.isEmpty ? String(lines[0].prefix(noteExcerptLimit)) : kept.joined(separator: "\n")
+        }
+        return text
+    }
+
+    /// Rules only: instant, works without Apple Intelligence.
+    static func rulesCard(
+        _ context: CoachContext,
+        note: NoteInput,
+        playbook: Playbook,
+        move: MoveID,
+        suggested: MoveSelector.Suggestion
+    ) -> CoachCard {
         let analysis = Analyst.rules(context)
         let rephrase = Rephraser.rules(context)
+        let item = MoveSelector.item(for: move, in: note.openItems, suggested: suggested)
         return finalize(CoachCard(
             analysis: analysis,
-            outline: Planner.outline(analysis.shape, talk: context.othersText),
+            outline: Planner.outline(
+                move: move,
+                item: item,
+                shape: analysis.shape,
+                talk: context.othersText,
+                playbookStems: playbook.stems[move] ?? []
+            ),
             rephrase: rephrase.stems,
             rephraseIsRestate: rephrase.isRestate,
             coveredSeconds: context.coveredSeconds,
-            source: .rules
+            source: .rules,
+            moves: playbook.moves,
+            move: move,
+            suggested: suggested.move,
+            item: item,
+            openItems: note.stripItems
         ))
     }
 
@@ -357,13 +461,32 @@ enum CoachPipeline {
     }
 
     /// Rules card refined by the model. A model error keeps the rules' part.
-    static func modelCard(_ context: CoachContext, model: CoachModel) async -> CoachCard {
-        var card = rulesCard(context)
+        /// Rules card refined by the model. A model error keeps the rules' part.
+    static func modelCard(
+        _ context: CoachContext,
+        note: NoteInput,
+        playbook: Playbook,
+        move: MoveID,
+        suggested: MoveSelector.Suggestion,
+        model: CoachModel
+    ) async -> CoachCard {
+        var card = rulesCard(context, note: note, playbook: playbook, move: move, suggested: suggested)
+        let excerpt = noteExcerpt(item: card.item, openItems: note.openItems)
+        let sources = [context.othersText, excerpt ?? ""]
         do {
-            let output = try await model.respond(instructions: Analyst.instructions, prompt: Analyst.prompt(context))
+            let output = try await model.respond(
+                instructions: Analyst.instructions,
+                prompt: Analyst.prompt(context, noteExcerpt: excerpt)
+            )
             Log.coach.debug("analyst: \(output, privacy: .private)")
-            card.analysis = Analyst.parse(output, fallback: card.analysis, source: context.othersText)
-            card.outline = Planner.outline(card.analysis.shape, talk: context.othersText)
+            card.analysis = Analyst.parse(output, fallback: card.analysis, sources: sources)
+            card.outline = Planner.outline(
+                move: move,
+                item: card.item,
+                shape: card.analysis.shape,
+                talk: context.othersText,
+                playbookStems: playbook.stems[move] ?? []
+            )
             card.rephrase = Rephraser.rules(context).stems
             card.source = .onDevice
         } catch {

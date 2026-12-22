@@ -71,6 +71,17 @@ struct MeetingsView: View {
             .help("Show this meeting's folder in Finder")
 
             Button {
+                model.runRecap()
+            } label: {
+                Label(
+                    model.recapRunning ? (model.recapProgress ?? "Recapping…") : "Recap",
+                    systemImage: "wand.and.stars"
+                )
+            }
+            .disabled(model.selectedMeta == nil || model.recapRunning)
+            .help("Write recap.md next to the transcript: decisions, follow-ups, your promises")
+
+            Button {
                 model.confirmingDelete = true
             } label: {
                 Label("Delete", systemImage: "trash")
@@ -241,6 +252,16 @@ struct MeetingDetail: View {
         } else if let meta = model.selectedMeta {
             VStack(alignment: .leading, spacing: 0) {
                 savedHeader(meta)
+                if let message = model.recapError {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Popover.errorText)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 8)
+                }
+                if let recap = model.recap {
+                    recapCard(recap)
+                }
                 if let transcript = model.transcript {
                     transcriptCard(transcript, isLive: false)
                 }
@@ -279,6 +300,26 @@ struct MeetingDetail: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 16)
+        .padding(.bottom, 12)
+    }
+
+    /// The recap as a card above the transcript, once it exists (loaded from
+    /// recap.md or just built).
+    private func recapCard(_ recap: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Recap", systemImage: "wand.and.stars")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(recap)
+                .font(.system(size: 12, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05))
+        )
+        .padding(.horizontal, 20)
         .padding(.bottom, 12)
     }
 

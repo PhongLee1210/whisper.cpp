@@ -2,20 +2,27 @@ import AppKit
 import Observation
 import SwiftUI
 
+/// Hosting view that takes the panel's first click: without
+/// acceptsFirstMouse, the first click on the non-activating panel only brings
+/// it forward, and the chip or item press is lost.
+private final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Floating, non-activating panel for the reply coach. Shown and hidden by the hotkey;
 /// never takes focus from the meeting app. Drag anywhere on the card to move it.
 @MainActor
 final class CoachPanelController {
     private let coach: CoachState
     private let panel: NSPanel
-    private let hosting: NSHostingView<CoachCardView>
+    private let hosting: ClickThroughHostingView<CoachCardView>
     private var hotKey: GlobalHotKey?
     private static let originKey = "coach.origin"
 
     init(coach: CoachState) {
         self.coach = coach
         let hotKeyLabel = GlobalHotKey.coach.label
-        hosting = NSHostingView(rootView: CoachCardView(coach: coach, hotKeyLabel: hotKeyLabel))
+        hosting = ClickThroughHostingView(rootView: CoachCardView(coach: coach, hotKeyLabel: hotKeyLabel))
         hosting.appearance = NSAppearance(named: .darkAqua)
         hosting.sizingOptions = []
 

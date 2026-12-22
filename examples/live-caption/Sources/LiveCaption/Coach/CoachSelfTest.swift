@@ -109,17 +109,17 @@ enum CoachSelfTest {
         POINT: The migration is delayed by two months.
         2. OPTION: Patch, three weeks
         """
-        let a = Analyst.parse(output, fallback: fallback, source: source)
+        let a = Analyst.parse(output, fallback: fallback, sources: [source])
         if a.question != nil { return "question should be nil" }
         if a.shape != .decide { return "shape \(a.shape)" }
         if a.keyPoints != ["Daily active users grew twelve percent."] { return "points \(a.keyPoints)" }
         if a.options != ["Patch, three weeks"] { return "options \(a.options)" }
 
-        let junk = Analyst.parse("SHAPE: banana", fallback: fallback, source: source)
+        let junk = Analyst.parse("SHAPE: banana", fallback: fallback, sources: [source])
         if junk.shape != .opinion || junk.keyPoints != ["fallback"] { return "junk should fall back" }
 
         let literal = CoachAnalysis(question: "Should we patch?", shape: .decide, keyPoints: [])
-        let kept = Analyst.parse("QUESTION: What should we do with support tickets?", fallback: literal, source: source)
+        let kept = Analyst.parse("QUESTION: What should we do with support tickets?", fallback: literal, sources: [source])
         if kept.question != "Should we patch?" { return "literal question should win, got \(String(describing: kept.question))" }
         return nil
     }

@@ -68,6 +68,14 @@ struct CoachCardView: View {
 
     @ViewBuilder
     private func content(_ card: CoachCard, refining: Bool) -> some View {
+        if !card.moves.isEmpty {
+            moveChips(card)
+        }
+
+        if !card.openItems.isEmpty {
+            noteStrip(card)
+        }
+
         if let question = card.analysis.question {
             section("They asked") {
                 Text(question)
@@ -116,6 +124,72 @@ struct CoachCardView: View {
         }
         if refining {
             ProgressView().controlSize(.small)
+        }
+    }
+
+    /// The playbook's moves as chips: the suggested one carries a dot, the
+    /// card's current one is filled. Teams keeps focus: the panel never
+    /// activates, the chip click just rebuilds the card.
+    private func moveChips(_ card: CoachCard) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(card.moves) { move in
+                    Button {
+                        coach.refresh(move: move)
+                    } label: {
+                        HStack(spacing: 4) {
+                            if move == card.suggested {
+                                Circle()
+                                    .fill(SpeakerTokens.live)
+                                    .frame(width: 4, height: 4)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(move.title)
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(move == card.move ? SpeakerTokens.text : SpeakerTokens.control)
+                        .padding(.horizontal, 10)
+                        .frame(height: 22)
+                        .background(
+                            Capsule().fill(Color.white.opacity(move == card.move ? 0.22 : 0.08))
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(move == card.suggested ? "Suggested move" : "Switch to the \(move.title) move")
+                    .accessibilityLabel("\(move.title) move")
+                    .accessibilityAddTraits(move == card.move ? [.isSelected] : [])
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    /// Up to 3 open note items; a click marks one raised, or undoes an
+    /// auto "likely raised" mark.
+    private func noteStrip(_ card: CoachCard) -> some View {
+        section("Your note") {
+            ForEach(card.openItems) { entry in
+                Button {
+                    coach.toggle(item: entry.item.id)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: entry.likelyRaised ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 11))
+                            .foregroundStyle(entry.likelyRaised ? SpeakerTokens.live : SpeakerTokens.tertiary)
+                        Text(entry.item.text)
+                            .font(.system(size: 12))
+                            .foregroundStyle(SpeakerTokens.secondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(entry.likelyRaised
+                    ? "You likely raised this — click to undo the mark"
+                    : "Click to mark it raised")
+                .accessibilityLabel("\(entry.item.text), \(entry.likelyRaised ? "likely raised" : "open")")
+            }
         }
     }
 

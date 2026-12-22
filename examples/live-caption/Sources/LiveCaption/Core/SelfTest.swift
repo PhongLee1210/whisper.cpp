@@ -10,6 +10,10 @@ enum SelfTest {
         passed = CoreSelfTest.run() && passed
         passed = VisionSelfTest.run() && passed
         passed = CoachSelfTest.run() && passed
+        passed = PlaybookSelfTest.run() && passed
+        passed = NoteSelfTest.run() && passed
+        passed = MoveSelectorSelfTest.run() && passed
+        passed = RecapperSelfTest.run() && passed
         print(passed ? "SELFTEST PASS" : "SELFTEST FAIL")
         fflush(stdout)
         exit(passed ? 0 : 1)
