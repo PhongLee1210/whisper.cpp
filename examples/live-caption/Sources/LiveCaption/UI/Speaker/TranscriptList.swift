@@ -1,31 +1,54 @@
 import SwiftUI
 
-/// Scrolling transcript, one row per turn. Pinned to the newest line while `followLive` is on;
-/// scrolling up turns it off and shows "Jump to live".
+/// How transcript rows are drawn.
+enum TranscriptRowStyle {
+    /// The overlay: a 3 pt speaker-color rule, final text, time as a tooltip.
+    /// Final text only — the live turn's interim words stay in the live slot.
+    case overlay
+    /// The Meetings window: avatar, colored name, time, divider, interim text.
+    case document
+}
+
+/// Scrolling transcript, one row per turn. Pinned to the newest line while
+/// `followLive` is on — by a non-animated bottom anchor, so new lines never
+/// make the view jitter. Scrolling up turns following off; the pill then
+/// counts the new lines ("N new lines ↓" in the overlay, "Jump to live" in
+/// the Meetings window) and brings the view back.
 struct TranscriptList: View {
     var transcript: TranscriptStore
     var ui: OverlayUIState
     /// Live meetings auto-follow the newest line and announce new turns; saved meetings don't.
     var isLive = true
+    var rowStyle: TranscriptRowStyle = .document
 
     @AppStorage(CaptionAppearance.fontSizeKey)
     private var fontSize = CaptionAppearance.defaultFontSize
     @Environment(\.transcriptPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let bottomTolerance: CGFloat = 24
     private static let bottomID = "transcript-bottom"
 
     var body: some View {
-        let rows = transcript.rows(filter: ui.filter, query: ui.searchQuery, includeGaps: true)
-        let size = CGFloat(min(max(fontSize, 13), 22))
+        let all = transcript.rows(filter: ui.filter, query: ui.searchQuery, includeGaps: true)
+        // Overlay rows are final text only: a live turn with nothing final
+        // yet would draw a bare color rule, so it waits in the live slot.
+        let rows = rowStyle == .overlay ? all.filter { $0.isGap || !$0.finalText.isEmpty } : all
+        let size = clampedFontSize
 
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows) { row in
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         if row.isGap {
                             GapRow(duration: row.gapDuration ?? 0, time: transcript.elapsedLabel(row.startTime))
+                        } else if rowStyle == .overlay {
+                            OverlayTurnRow(
+                                row: row,
+                                participant: transcript.participant(row.speakerId),
+                                time: transcript.elapsedLabel(row.startTime),
+                                fontSize: size,
+                                topGap: overlayTopGap(index: index, in: rows)
+                            )
                         } else {
                             TurnRow(row: row, participant: transcript.participant(row.speakerId),
                                     time: transcript.elapsedLabel(row.startTime), fontSize: size,
@@ -39,9 +62,12 @@ struct TranscriptList: View {
                 .padding(.vertical, 6)
             }
             .scrollIndicators(.automatic)
-            // Not `.sizeChanges`: that snaps to the bottom and skips the animation below.
             .defaultScrollAnchor(isLive ? .bottom : nil, for: .initialOffset)
             .defaultScrollAnchor(isLive ? .bottom : nil, for: .alignment)
+            // While following, content growth pins to the bottom without an
+            // animation — the animated `scrollTo` on every resize was the
+            // jitter source. Not applied once the user has scrolled up.
+            .defaultScrollAnchor(isLive && ui.followLive ? .bottom : nil, for: .sizeChanges)
             .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
                 ScrollMetrics(offset: geometry.contentOffset.y,
                               contentHeight: geometry.contentSize.height,
@@ -57,30 +83,58 @@ struct TranscriptList: View {
                     if ui.followLive { ui.followLive = false }
                 }
                 guard resized, isLive, ui.followLive else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-                    proxy.scrollTo(Self.bottomID, anchor: .bottom)
-                }
+                proxy.scrollTo(Self.bottomID, anchor: .bottom)
             }
             .onChange(of: transcript.turns.last?.id) { _, newID in
-                if isLive { announceFinalTurn(newID) }
+                guard isLive, ui.followLive else { return }
+                announceFinalTurn(newID)
+            }
+            .onChange(of: transcript.commitCount) { _, _ in
+                guard isLive, !ui.followLive else { return }
+                ui.newLinesSinceUnfollow += 1
             }
             .overlay(alignment: .bottom) {
                 if isLive && !ui.followLive {
-                    Button {
+                    jumpButton {
                         ui.followLive = true
+                        ui.newLinesSinceUnfollow = 0
                         proxy.scrollTo(Self.bottomID, anchor: .bottom)
-                    } label: {
-                        Label("Jump to live", systemImage: "arrow.down")
-                            .font(.system(size: 11, weight: .semibold))
                     }
-                    .modifier(JumpChipStyle(palette: palette))
                     .padding(.bottom, 8)
-                    .accessibilityLabel("Jump to live captions")
                 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Caption transcript")
+    }
+
+    @ViewBuilder
+    private func jumpButton(_ action: @escaping () -> Void) -> some View {
+        let title: String = {
+            let count = ui.newLinesSinceUnfollow
+            guard rowStyle == .overlay, count > 0 else { return "Jump to live" }
+            return "\(count) new \(count == 1 ? "line" : "lines")"
+        }()
+        Button(action: action) {
+            Label(title, systemImage: "arrow.down")
+                .font(.system(size: 11, weight: .semibold))
+        }
+        .modifier(JumpChipStyle(palette: palette))
+        .accessibilityLabel("Jump to live captions")
+        .accessibilityValue(title)
+    }
+
+    private var clampedFontSize: CGFloat {
+        let range = CaptionAppearance.fontSizeRange
+        return CGFloat(min(max(fontSize, range.lowerBound), range.upperBound))
+    }
+
+    /// 10 pt above a row whose speaker changed, 2 pt within a run.
+    private func overlayTopGap(index: Int, in rows: [TranscriptRow]) -> CGFloat {
+        var previous = index - 1
+        while previous >= 0, rows[previous].isGap { previous -= 1 }
+        guard previous >= 0 else { return 2 }
+        return rows[previous].speakerId == rows[index].speakerId ? 2 : 10
     }
 
     @ViewBuilder
@@ -148,7 +202,49 @@ struct GapRow: View {
     }
 }
 
-/// Badge, colored name, m:ss on the right, then the full text with interim text dimmed.
+/// Overlay row: the speaker's color rule is the only per-turn mark; the time
+/// is the row's tooltip. Final text only, so the transcript changes per segment,
+/// never per word.
+struct OverlayTurnRow: View {
+    let row: TranscriptRow
+    let participant: Participant?
+    let time: String
+    let fontSize: CGFloat
+    /// Extra top gap: larger when the speaker changed with the row above.
+    var topGap: CGFloat
+
+    @Environment(\.transcriptPalette) private var palette
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(palette.color(participant))
+                .frame(width: 3)
+                .frame(maxHeight: .infinity)
+                .accessibilityHidden(true)
+            Text(row.finalText)
+                .font(.system(size: fontSize))
+                .lineSpacing(fontSize * 0.2)
+                .foregroundStyle(palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, topGap)
+        .padding(.horizontal, 8)
+        .padding(.bottom, 2)
+        .contentShape(Rectangle())
+        // Time as a native tooltip, not per-row hover state: a hover flag
+        // per row inside the live-anchored scroll view fed a hover/layout
+        // loop that froze the main thread for seconds (ui-e2e stall samples).
+        .help(time)
+        .id(row.id)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(participant?.displayName ?? "Speaker"), \(time): \(row.finalText)")
+    }
+}
+
+/// Badge, colored name, m:ss on the right, then the full text with interim
+/// text dimmed.
 struct TurnRow: View {
     let row: TranscriptRow
     let participant: Participant?
@@ -156,7 +252,6 @@ struct TurnRow: View {
     let fontSize: CGFloat
     var showsDivider = true
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.transcriptPalette) private var palette
 
     var body: some View {
@@ -193,14 +288,13 @@ struct TurnRow: View {
         .accessibilityLabel("\(participant?.displayName ?? "Speaker"), \(time): \(row.finalText) \(row.interimText)")
     }
 
+    /// Interim text follows the final text, dimmed; committing only changes
+    /// its opacity, so nothing jumps. No blinking cursor.
     @ViewBuilder
     private var captionText: some View {
         let separator = row.finalText.isEmpty || row.interimText.isEmpty ? "" : " "
         if row.isLive {
-            TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                let on = reduceMotion || Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
-                Text("\(row.finalText)\(separator)\(Text(row.interimText).foregroundStyle(palette.text.opacity(0.55)))\(Text("|").foregroundStyle(palette.text.opacity(on ? 0.8 : 0)))")
-            }
+            Text("\(row.finalText)\(separator)\(Text(row.interimText).foregroundStyle(palette.text.opacity(0.55)))")
         } else {
             Text(row.finalText)
         }
@@ -214,7 +308,11 @@ private struct JumpChipStyle: ViewModifier {
     func body(content: Content) -> some View {
         switch palette {
         case .overlay:
+            // The pill floats over transcript text: the chip's 8% white alone
+            // let the lines show through and made the label unreadable.
             content.buttonStyle(ChipButtonStyle(size: 26, wide: true))
+                .background(Capsule().fill(Color(white: 0.11).opacity(0.96)))
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
         case .document:
             content.buttonStyle(GlassPillButtonStyle())
         }

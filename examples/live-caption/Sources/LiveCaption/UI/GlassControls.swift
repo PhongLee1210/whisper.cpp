@@ -4,10 +4,22 @@ private struct ForcesGlassFallbackKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct GlassNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
 extension EnvironmentValues {
     var forcesGlassFallback: Bool {
         get { self[ForcesGlassFallbackKey.self] }
         set { self[ForcesGlassFallbackKey.self] = newValue }
+    }
+
+    /// The namespace that marks glass shapes (`glassEffectID`) so the
+    /// `GlassEffectContainer` can morph between them; nil when the parts are
+    /// plain surfaces (macOS 15 fallback).
+    var glassNamespace: Namespace.ID? {
+        get { self[GlassNamespaceKey.self] }
+        set { self[GlassNamespaceKey.self] = newValue }
     }
 }
 

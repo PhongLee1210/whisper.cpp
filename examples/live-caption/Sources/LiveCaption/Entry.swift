@@ -13,6 +13,12 @@ enum Entry {
             Task { @MainActor in await Snapshot.run(dir: dir) }
             NSApplication.shared.run()
         }
+        if args.contains("--ui-fixture") {
+            MainActor.assumeIsolated { UIFixture.run() }
+        }
+        if args.contains("--overlay-probe") {
+            MainActor.assumeIsolated { Snapshot.overlayProbe() }
+        }
         if let i = args.firstIndex(of: "--e2e-meeting"), i + 2 < args.count {
             let wav = args[i + 1], dir = args[i + 2]
             Task { @MainActor in await MeetingE2E.run(wav: wav, dir: dir) }

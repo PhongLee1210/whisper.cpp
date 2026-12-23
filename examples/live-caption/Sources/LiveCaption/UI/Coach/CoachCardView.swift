@@ -5,15 +5,18 @@ import SwiftUI
 struct CoachCardView: View {
     var coach: CoachState
     var hotKeyLabel: String
+    /// Closes the drawer (same path as the hotkey and header toggle). Nil
+    /// falls back to clearing the card only.
+    var onClose: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
             switch coach.phase {
-            case .hidden:
-                EmptyView()
-            case .empty:
-                Text("Nothing from the others yet. Press \(hotKeyLabel) again once they have spoken.")
+            case .hidden, .empty:
+                // Drawer open but nothing built yet (fresh launch, or no
+                // speech from the others): say so instead of drawing a blank.
+                Text("Nothing from the others yet. Press Refresh (↻) once they have spoken.")
                     .font(.system(size: 12))
                     .foregroundStyle(SpeakerTokens.secondary)
             case let .ready(card, refining):
@@ -21,19 +24,8 @@ struct CoachCardView: View {
             }
         }
         .padding(16)
-        .frame(width: CoachCardView.width, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(SpeakerTokens.surface.opacity(0.94))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(SpeakerTokens.stroke, lineWidth: 1)
-                )
-        )
         .environment(\.colorScheme, .dark)
     }
-
-    static let width: CGFloat = 380
 
     private var header: some View {
         HStack(spacing: 8) {
@@ -52,7 +44,7 @@ struct CoachCardView: View {
                 .buttonStyle(ChipButtonStyle(size: 24))
                 .help("Read the transcript again")
                 .accessibilityLabel("Refresh")
-            Button { coach.hide() } label: { Image(systemName: "xmark") }
+            Button { if let onClose { onClose() } else { coach.hide() } } label: { Image(systemName: "xmark") }
                 .buttonStyle(ChipButtonStyle(size: 24))
                 .help("Close (\(hotKeyLabel))")
                 .accessibilityLabel("Close")
@@ -130,38 +122,37 @@ struct CoachCardView: View {
     /// The playbook's moves as chips: the suggested one carries a dot, the
     /// card's current one is filled. Teams keeps focus: the panel never
     /// activates, the chip click just rebuilds the card.
+    /// Chips wrap onto more lines: in the 290 pt drawer a single scrolling
+    /// row hid half the moves with no sign they were there.
     private func moveChips(_ card: CoachCard) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(card.moves) { move in
-                    Button {
-                        coach.refresh(move: move)
-                    } label: {
-                        HStack(spacing: 4) {
-                            if move == card.suggested {
-                                Circle()
-                                    .fill(SpeakerTokens.live)
-                                    .frame(width: 4, height: 4)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(move.title)
+        ChipFlow(spacing: 6) {
+            ForEach(card.moves) { move in
+                Button {
+                    coach.refresh(move: move)
+                } label: {
+                    HStack(spacing: 4) {
+                        if move == card.suggested {
+                            Circle()
+                                .fill(SpeakerTokens.live)
+                                .frame(width: 4, height: 4)
+                                .accessibilityHidden(true)
                         }
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(move == card.move ? SpeakerTokens.text : SpeakerTokens.control)
-                        .padding(.horizontal, 10)
-                        .frame(height: 22)
-                        .background(
-                            Capsule().fill(Color.white.opacity(move == card.move ? 0.22 : 0.08))
-                        )
-                        .contentShape(Capsule())
+                        Text(move.title)
                     }
-                    .buttonStyle(.plain)
-                    .help(move == card.suggested ? "Suggested move" : "Switch to the \(move.title) move")
-                    .accessibilityLabel("\(move.title) move")
-                    .accessibilityAddTraits(move == card.move ? [.isSelected] : [])
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(move == card.move ? SpeakerTokens.text : SpeakerTokens.control)
+                    .padding(.horizontal, 10)
+                    .frame(height: 22)
+                    .background(
+                        Capsule().fill(Color.white.opacity(move == card.move ? 0.22 : 0.08))
+                    )
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .help(move == card.suggested ? "Suggested move" : "Switch to the \(move.title) move")
+                .accessibilityLabel("\(move.title) move")
+                .accessibilityAddTraits(move == card.move ? [.isSelected] : [])
             }
-            .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -225,5 +216,50 @@ struct CoachCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// Left-aligned rows that wrap when the next item would not fit.
+private struct ChipFlow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.map { $0.height }.reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for index in row.items {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let needed = row.items.isEmpty ? size.width : row.width + spacing + size.width
+            if !row.items.isEmpty && needed > width {
+                rows.append(row)
+                row = Row()
+            }
+            row.width = row.items.isEmpty ? size.width : row.width + spacing + size.width
+            row.height = max(row.height, size.height)
+            row.items.append(index)
+        }
+        if !row.items.isEmpty { rows.append(row) }
+        return rows
     }
 }

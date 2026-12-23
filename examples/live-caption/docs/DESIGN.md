@@ -65,7 +65,7 @@ One compact control surface, opened from the menu bar icon. Width **272 pt**; he
 ```text
 ┌────────────────────────────────┐
 │ ● Live                       ⏻ │  header: status dot + text, Quit
-│ (■ 👁 🔒)              (🔊 🎤) │  group A: run, overlay, lock │ group B: sources
+│ (■ 👁)                 (🔊 🎤) │  group A: run, overlay │ group B: sources
 │ Turn on Them or Me to start.   │  message slot (only when needed)
 │ ────────────────────────────── │
 │ ᴀA ──────●──────────────  16 pt│  caption font size
@@ -77,13 +77,12 @@ Padding 12 pt, 10 pt between rows. Group A (actions on captioning) sits on the l
 
 ### Controls and behavior
 
-Every control is icon-only, so each has a `.help` tooltip and an `accessibilityLabel` with the same words. State is shown by the symbol itself (eye / eye.slash, lock / lock.open, mic / mic.slash), the tint, and the accessibility value, never by color alone.
+Every control is icon-only, so each has a `.help` tooltip and an `accessibilityLabel` with the same words. State is shown by the symbol itself (eye / eye.slash, mic / mic.slash), the tint, and the accessibility value, never by color alone.
 
 | Control | Symbol | Tooltip / label | Behavior | Default |
 |---|---|---|---|---|
 | Run | `play.fill` / `stop.fill`, spinner while busy | Start captions, Stop captions, Starting…, Stopping…, Try again, Retry | `store.toggleCapture()` in every state. Prominent (accent-tinted glass). | Stopped on first launch |
 | Overlay | `eye` / `eye.slash` | Show overlay | Shows or hides captions without stopping capture. | On |
-| Lock | `lock` / `lock.open` | Lock overlay | Locked: click-through. Unlocked: drag, resize, hover toolbar. | On |
 | Them | `speaker.wave.2` / `speaker.slash` | Them · System audio | Enables system-audio capture. | On |
 | Me | `mic` / `mic.slash` | Me · Microphone | Enables microphone capture. | On |
 | Font size | `textformat.size` + slider | Caption font size | 14–28 pt, 1 pt steps; overlay updates immediately. | 16 pt |
@@ -99,95 +98,56 @@ Every control is icon-only, so each has a `.help` tooltip and an `accessibilityL
 - The message slot takes no space when empty.
 - Switching sources while running affects only that source; the other continues.
 - Appearance changes never restart capture or reload the model.
-- Persist source toggles, overlay visibility, lock state, overlay position and width, font size, and background opacity. Do not persist a forced running state across relaunches.
+- Persist source toggles, overlay visibility, the transcript and coach drawer state, the overlay's bottom-center anchor, font size, and background opacity. Do not persist a forced running state across relaunches.
 - The menu bar icon (`captions.bubble` / `captions.bubble.fill`) shows running state without relying on color.
 - After Stop, the message slot shows the meeting just saved: "Saved draft · 12 min" (or ★ "Kept · 12 min"), a title field (Return renames and keeps it), and **Keep** / **Meetings…** buttons. The row disappears on the next Start. A meeting where nothing was said is not saved, so no row appears.
 - If the meeting cannot be written to disk, the message slot shows "Can't save this meeting: …" in the failure style. Captioning keeps running.
 
-## 4. Screen B — Floating caption overlay
+## 4. Screen B — The one caption window
 
 ### Purpose
 
-A compact, readable caption surface that floats above meeting windows. **Do not assume the window is automatically hidden from screen shares:** verify per app and capture mode.
-
-### Layout
-
-Compact subtitles, not a dashboard: one dark surface, one row per source with something to show, a round source badge to the left of the text.
-
-```text
-                         ( A−  A+  🔒  ⊘ )   ← hover toolbar (unlocked only)
-┌────────────────────────────────────────┐
-│ (🔊) Let's review the release plan for │  ← final text
-│      tomorrow. Can everyone confirm    │  ← partial, 60% opacity
-│ (🎤) I'll send the updated checklist.  │
-└────────────────────────────────────────┘
-  idle:  ┌──────────────────────┐
-         │ ○ Listening…         │
-         └──────────────────────┘
-```
+A single floating window anchored to the bottom center of the screen, above meeting windows: an optional body (transcript, coach drawer, or both), a 44 pt header, and a fixed-height live slot. **Do not assume the window is automatically hidden from screen shares:** verify per app and capture mode.
 
 ### Geometry
 
-- Width **380 pt** by default, minimum **240 pt**.
-- Padding **8 pt** vertical × **12 pt** horizontal, **4 pt** between rows, **8 pt** between badge and text. Corner radius **16 pt**. 1 pt inner stroke.
-- Source badge: **18 pt** circle, centered on the first caption line; `speaker.wave.2.fill` (Them) or `mic.fill` (Me), 9 pt bold, in the source accent over a 20% accent fill.
-- No fixed row heights and no minimum height: the overlay is as tall as its content (toolbar included). It reports its height to the panel controller, which resizes the `NSPanel` with the bottom edge fixed, so it grows upward away from meeting controls.
-- Growth applies immediately so text is never clipped. Shrinking waits 1.2 s, so a row that disappears and comes back does not make the panel bounce.
-- Line cap per source: **3 lines** when one row is shown, **2 lines** when both are. The overlay is also capped at 40% of the screen height.
-- When text exceeds the cap, drop older content in whole units: all recent lines, then only the latest line, then the newest words with earlier words removed two at a time, behind a leading `…`. Never cut mid-line.
-- Default position: lower-center of the current display, 96 pt above the Dock area. The saved position is restored on launch.
-- Locked: no chrome, pointer events pass through. Unlocked: a 28 × 4 pt grab bar (white, 35%) centered in the top padding; the window can be dragged.
-- Width is user-resizable by dragging the left or right edge (240 pt to the screen width, persisted as `overlay.width`). Height is never user-resizable: it follows the content.
+- One window, four states, driven by two persisted booleans: `showsTranscript` and `showsCoach` (both off is the bar). The meeting note and Meetings windows stay separate.
+- Width **760 pt**, clamped to the visible screen width − 48. Height: inset 6 + header 44 + gap 6 + body 330 (when shown) + gap 6 + live slot (fixed per font size) + inset 6. Every part, gap and inset is accounted for in one place, `OverlayGeometry`, so the content always fits the window exactly.
+- A 6 pt transparent margin keeps the glass parts off the window bounds, so Liquid Glass edge highlights are never clipped by the window.
+- **Bottom-center anchor.** The only saved position is the bottom-center point (`overlay.anchor`). Every state change grows or shrinks the window upward, so the live slot never moves on screen. Growing is immediate; shrinking waits 0.22 s so the body fades out inside the old frame (immediate with Reduce Motion). The anchor's screen is the one whose full frame holds it, else the nearest: an anchor dropped over the Dock or menu bar stays on its screen and the frame is clamped into the visible area, never moved to the main screen. Screen changes re-clamp the frame.
+- The window is **always interactive** (there is no lock). Hide stays one click.
+- Dragging: empty header space moves the window through `WindowDragHandle`, an AppKit view behind the header that runs its own mouse-tracking loop (`WindowDragGesture` and `performDrag(with:)` did not move the non-key panel). Buttons sit above it, so they always win over the drag. No resize edges: the body height is fixed and the slot follows the font size.
 
-### Hover toolbar (unlocked only)
+### Glass parts
 
-- Appears above the caption box, right-aligned, 6 pt gap, while the pointer is over the panel; hides 0.4 s after the pointer leaves (re-entry cancels the hide). Fades in 0.15 s; no animation with Reduce Motion.
-- Four 28 pt icon buttons in one glass group (macOS 15: over a dark capsule): **Smaller text** (`textformat.size.smaller`), **Larger text** (`textformat.size.larger`), each 1 pt and disabled at the range limit; **Lock overlay** (`lock`); **Hide overlay** (`eye.slash`).
-- Rendered in dark color scheme so secondary symbols stay light on the dark overlay.
-- One click acts even though the panel never activates the app (`OverlayHostingView.acceptsFirstMouse`).
+- One `GlassEffectContainer` (macOS 26): the header, live slot, transcript and coach are separate glass shapes with `glassEffectID`s, so state toggles morph instead of popping. Tinted dark glass with the existing alpha floor (`SpeakerTokens.surfaceAlpha`, ≥ 0.6) keeps captions readable over video.
+- macOS 15 and Reduce Transparency keep the HUD-material fallback (`SpeakerSurface`).
+- 6 pt gaps between parts, 18 pt corner radius, 1 pt inner stroke, no shadow.
 
-### Pointer and cursor (unlocked only)
+### Header (44 pt)
 
-| Region | Hover cursor | During operation |
-|---|---|---|
-| Hover toolbar (`passthroughRect`) | Arrow; clicks go to the SwiftUI buttons | No move or resize starts here |
-| Left / right 6 pt edge | `NSCursor.frameResize(position: .left / .right, directions:)`; arrows show `.outward` at minimum width, `.inward` at maximum, otherwise both | Same resize cursor; the opposite edge stays fixed |
-| Everywhere else | `NSCursor.openHand` | `NSCursor.closedHand` while moving |
-| Outside the overlay, or operation ended outside | Default arrow restored | — |
+- Live status + elapsed time: "Live 12:04" while running, "Stopped 34:12" after.
+- Speaker color key: a 10 × 3 pt rule + name per live speaker (Others, You). Click a key to filter the transcript to that speaker.
+- Controls: Pause / Stop while running. After Stop the window stays in its current state and the controls become **Open in Meetings**; Hide closes it.
+- Transcript toggle, coach toggle (⌃⌥K), Hide.
+- Empty header space drags the window.
 
-- One AppKit view (`OverlayInteractionView`) wraps the SwiftUI content, receives every mouse event while unlocked, and decides the cursor for every point. The only exception is the toolbar: SwiftUI reports the toolbar's frame, the controller converts it into the interaction view's coordinates as `passthroughRect`, and `hitTest` hands clicks inside it to the hosting view.
-- The tracking area is `.activeAlways`, because the non-activating panel's app is rarely frontmost. Its enter/exit events also drive the toolbar's hover state. The same cursor is never set twice in a row, which avoids flicker.
-- Locked: the panel ignores mouse events (click-through), so there is no cursor feedback, dragging, resizing or toolbar.
-- No timestamps, decorative icons, or headers in the overlay.
+### Live slot (fixed height)
 
-### Row visibility
+- Height = two live lines at the caption font size, plus the previous final line when the transcript is hidden (with it shown, older lines live in the transcript).
+- While waiting for the first words, the slot is compact (38 pt) and shows an icon-only listening cue: a small waveform breathing through the variable-color symbol effect (static with Reduce Motion). It grows once, not per word, when the first caption lands.
+- Text is bottom-aligned and clipped at the top with a short fade, so the newest words are always visible and older words scroll out the top.
+- Interim words dimmed (0.55), no cursor. The live turn's final text lands in the transcript as segments finalize.
 
-| Situation | Overlay shows |
-|---|---|
-| Both sources have text | Two rows |
-| One source enabled, or only one has text | One row |
-| Source silent after speaking | Its last final caption for **15 s**, then the row collapses |
-| Speech detected, no words yet | Row with a pulsing badge and no text |
-| Source has no audio for 3 s | Row with a ⚠ badge and `No audio signal` (replaced by captions once they arrive) |
-| Nothing to show | One compact `○ Listening…` line |
+### Transcript panel
 
-### Inline status
+- Rows: a 3 pt speaker-color rule (the only per-turn mark), final text, time as the row's tooltip (no per-row hover state: it caused multi-second stalls while scrolling). 10 pt gap on speaker change, 2 pt within a run. Final text only, so the transcript changes per segment, never per word.
+- While following, new lines pin to the bottom without animation (the animated `scrollTo` on every resize was the jitter source). Scrolling up stops following and shows a **"N new lines ↓"** pill ("Jump to live" until a line arrives). It counts committed lines, not turns, and the count resets whenever following resumes: by the pill or by scrolling back to the bottom. The pill has a solid dark backing so it reads over the text. The Meetings window keeps its "Jump to live" wording.
+- Hover toolbar at the panel's top-right: search, copy. The search field keeps the panel key only while it is open (`CaptionPanel.canBecomeKey`).
 
-The source badge carries the status; there are no status rows.
+### Coach drawer (⌃⌥K)
 
-| State | Meaning (engine) | Badge |
-|---|---|---|
-| Listening | Audio arrives, no speech above the voice threshold | Source symbol in secondary text color over a faint white fill, static |
-| Processing | Speech detected, Whisper has not returned text yet | Accent symbol, subtle pulse |
-| Transcribing | Partial text on screen, still changing | Accent symbol; partial text at 60% opacity |
-| Final | Latest text committed | Accent symbol at 45%; text at full opacity |
-| Error | No audio buffers from this source for 3 s | `exclamationmark.triangle.fill` in error color over an error-tinted fill |
-
-- The badge has a tooltip with the state; it is hidden from VoiceOver because the row already reads "Them: <text>" or the state.
-- Only Processing animates (SF Symbol pulse), and only while speech is being decoded; it is off with Reduce Motion. Listening is static, because an animation that runs for a whole meeting costs CPU/GPU for no information.
-- Partial text follows the final text in the same paragraph; committing only changes its opacity, so nothing jumps.
-- A partial update re-renders only its own row. The container observes only each feed's `hasText` and `activity`.
-- Pipeline failures (permission, capture stopped) are shown in the popover; the overlay hides.
+- Inside the window: 290 pt beside the transcript, full width when alone, scrollable, card content unchanged (§4d). The hotkey works from any app without stealing focus and shows the window if hidden.
 
 ## 4b. Screen C — Meetings window
 
@@ -260,7 +220,7 @@ Write the meeting note before the meeting: goals, your status, risks, questions 
 
 ## 4d. Coach card (⌃⌥K): moves and note items
 
-The reply coach card (dark, 380 pt, non-activating panel) gains a chip row and a note strip above the v1 sections:
+The reply coach card (the overlay's coach drawer: 290 pt beside the transcript, full width alone) gains a chip row and a note strip above the v1 sections. Chips wrap onto more lines rather than scroll, so every move stays visible; ✕ closes the drawer (same as ⌃⌥K and the header toggle), ⟳ rebuilds the card, and a drawer restored open at launch builds its card on appear:
 
 ```text
 ┌ Reply coach                          last 29 s · on-device  ⟳  ✕ ┐
@@ -307,7 +267,7 @@ Use native macOS permission prompts where available. Never claim capture is runn
 
 - **SwiftUI:** Popover, icon buttons, caption rows, hover toolbar, and design tokens.
 - **Liquid Glass (macOS 26+):** `glassEffect(_:in:)`, `GlassEffectContainer`, `.regular.tint(_:).interactive()`, all behind `if #available(macOS 26, *)` in `GlassControls.swift`. The deployment target is macOS 15, where the same controls use `.quaternary` and solid fills.
-- **AppKit:** Borderless, non-activating floating `NSPanel`, window level, drag behavior, click-through (`ignoresMouseEvents`), toolbar hit-test passthrough, Space/full-screen collection behavior.
+- **AppKit:** Borderless, non-activating floating `NSPanel`, window level, bottom-center anchor bookkeeping, Space/full-screen collection behavior.
 - **ScreenCaptureKit:** System audio and microphone capture on supported macOS versions.
 - **whisper.cpp C API:** Shared model context and separate inference state per source; inference scheduling is independent of UI rendering.
 - **Observation:** `@Observable` store for app state, captions, and capture status.
@@ -320,20 +280,16 @@ LiveCaptionApp
 ├── MenuBarExtra (.window, follows system appearance)
 │   └── ControlPopoverView
 │       ├── header: status dot + text, Quit (⌘Q)
-│       ├── GlassGroup A: run button, GlassIconToggle overlay, GlassIconToggle lock
+│       ├── GlassGroup A: run button, GlassIconToggle overlay
 │       ├── GlassGroup B: GlassIconToggle Them, GlassIconToggle Me
 │       ├── message slot (only when needed)
 │       └── CompactSliderRow × 2 (@AppStorage)
-├── OverlayPanelController (AppKit, owns OverlayHoverState)
-│   └── OverlayInteractionView (cursor, move, resize, toolbar passthrough)
-│       └── OverlayHostingView (accepts first mouse)
-│           └── CompactCaptionOverlay (SwiftUI, reports height and toolbar frame)
-│               ├── OverlayToolbar (unlocked + hovered)
-│               ├── ListeningHint (nothing to show)
-│               └── CaptionRow × 0–2 (each observes its own CaptionFeed)
-│                   ├── SourceBadge (status)
-│                   └── CappedHeight { ViewThatFits candidates }
-│   CaptionLayout: overlay spacing and geometry
+├── OverlayPanelController (AppKit, one window, bottom-center anchor)
+│   └── OverlayHostingView (accepts first mouse)
+│       └── SpeakerOverlayRoot (SwiftUI; all sizes from OverlayGeometry)
+│           ├── bodyRow (optional, 330 pt): TranscriptPanel + CoachDrawer
+│           ├── OverlayHeader (44 pt, WindowDragHandle, color key, controls)
+│           └── LiveSlot (fixed height, bottom-aligned, top fade)
 ├── GlassControls: GlassGroup, GlassIconToggle, GlassIconButtonStyle
 └── CaptionStore (@Observable)
     ├── status, source toggles, overlay toggles
@@ -372,7 +328,7 @@ enum DesignTokens {
 - Caption text stays at or above **4.5:1** at every opacity setting (opacity floor, §2). Small accent text uses the 6.4:1 symbol shades, never `#1687E8`.
 - Every icon-only control has a `.help` tooltip and a VoiceOver label with the same words, plus a value ("On"/"Off") and the selected trait for toggles.
 - Keyboard: Tab reaches every popover control, Space activates, Escape dismisses, ⌘Q quits.
-- Do not communicate state through color alone: symbols change shape (play/stop, eye/eye.slash, lock/lock.open, mic/mic.slash).
+- Do not communicate state through color alone: symbols change shape (play/stop, eye/eye.slash, mic/mic.slash).
 - Respect Light/Dark, Increase Contrast and Reduce Transparency (opaque overlay surface; system-adapted glass), and Reduce Motion (no badge pulse, no toolbar fade).
 
 ## 8. Out of scope
@@ -389,9 +345,9 @@ The model (`ggml-small.bin`) and language/transcription configuration remain int
 - [ ] Captions appear in a compact, readable, dark floating panel that sizes to its content.
 - [ ] Caption text stays at or above 4.5:1 at every Background Opacity value.
 - [ ] Progress shows as badge states (Listening, Processing, Transcribing, Final, Error), never as status rows.
-- [ ] The overlay resizes upward with its bottom edge fixed, without flicker, including when the hover toolbar appears.
+- [ ] The overlay grows upward from its bottom-center anchor without flicker; the live slot never moves on a state change.
 - [ ] Font Size (14–28 pt) and Background Opacity (40–100%) update the overlay immediately, persist across relaunches, and never restart capture.
-- [ ] User can hide/show and lock/unlock the overlay from the popover, and lock, hide or resize text from the hover toolbar.
+- [ ] User can hide the overlay from the header and show it from the popover, and toggle the transcript and coach drawer from the header or ⌃⌥K.
 - [ ] Overlay position and width persist across app relaunches.
 - [ ] No model, language, translation, or theme customization is visible.
 - [ ] Permission denial and capture failure have clear recovery paths.

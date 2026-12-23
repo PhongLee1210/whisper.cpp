@@ -12,13 +12,11 @@ enum SpeakerTokens {
     static let divider = Color.white.opacity(0.08)
     static let stroke = Color.white.opacity(0.18)
 
-    static let logWidth: CGFloat = 400
-    static let logRadius: CGFloat = 22
-    static let compactWidth: CGFloat = 460
-    static let compactRadius: CGFloat = 20
     static let avatar: CGFloat = 26
     static let smallAvatar: CGFloat = 20
     static let ring: CGFloat = 2
+    /// Corner radius of every glass part in the one-window overlay.
+    static let overlayRadius: CGFloat = 18
 
     /// Background alpha = opacity × 0.72, floored so 11–13 pt secondary text keeps 4.5:1 contrast.
     static func surfaceAlpha(opacity: Double) -> Double {

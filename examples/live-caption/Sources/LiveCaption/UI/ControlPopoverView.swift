@@ -32,25 +32,6 @@ struct ControlPopoverView: View {
                         offSymbol: "eye.slash",
                         tint: DesignTokens.Popover.accentSymbol
                     )
-
-                    GlassIconToggle(
-                        isOn: $store.overlayLocked,
-                        label: "Lock overlay",
-                        onSymbol: "lock",
-                        offSymbol: "lock.open",
-                        tint: DesignTokens.Popover.accentSymbol
-                    )
-                }
-
-                Spacer(minLength: 8)
-
-                GlassGroup {
-                    modeButton(.log, symbol: "list.bullet.rectangle", label: "Log view")
-                    modeButton(
-                        .compact,
-                        symbol: "rectangle.bottomthird.inset.filled",
-                        label: "Compact view"
-                    )
                 }
             }
 
@@ -125,6 +106,14 @@ struct ControlPopoverView: View {
         }
         .padding(DesignTokens.Popover.padding)
         .frame(width: DesignTokens.Popover.width)
+        .onAppear {
+            // The overlay panel lives outside the SwiftUI scene graph, so it
+            // cannot use `openWindow` itself; hand the action over once.
+            MeetingsWindowBridge.open = {
+                openWindow(id: "meetings")
+                NSApp.activate()
+            }
+        }
     }
 
     /// Opens the note window (the same draft the coach reads).
@@ -201,22 +190,6 @@ struct ControlPopoverView: View {
 
     private var participantsText: String {
         "\(store.transcript.presentParticipants.count) in call"
-    }
-
-    private func modeButton(_ mode: OverlayMode, symbol: String, label: String) -> some View {
-        Button {
-            store.ui.mode = mode
-        } label: {
-            Image(systemName: symbol)
-        }
-        .buttonStyle(
-            GlassIconButtonStyle(
-                kind: .toggle(isOn: store.ui.mode == mode, tint: DesignTokens.Popover.accentSymbol)
-            )
-        )
-        .help(label)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(store.ui.mode == mode ? .isSelected : [])
     }
 
     private var statusText: String {

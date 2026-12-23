@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import Observation
 import SwiftUI
 
@@ -24,6 +23,8 @@ final class CaptionPanel: NSPanel {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Key only while the transcript search field is open, so typing there
+    /// works without the panel stealing focus otherwise.
     override var canBecomeKey: Bool { ui.isSearching }
 
     override func cancelOperation(_ sender: Any?) {
@@ -31,54 +32,58 @@ final class CaptionPanel: NSPanel {
     }
 }
 
+/// Owns the one caption window. Geometry is `OverlayGeometry` with a single
+/// saved position: the bottom-center anchor. Every state change (transcript,
+/// coach, font size) re-derives the frame and grows or shrinks upward from
+/// the anchor, so the live slot never moves on screen. The window is always
+/// interactive; there is no lock.
 @MainActor
 final class OverlayPanelController: NSObject, ObservableObject {
-    private enum Metrics {
-        static let logWidth: CGFloat = 400
-        static let compactWidth: CGFloat = 460
-        static let logDefaultHeight: CGFloat = 560
-        static let minLogHeight: CGFloat = 220
-        static let screenMargin: CGFloat = 48
-        static let compactScreenFraction: CGFloat = 0.4
-        static let compactBottomOffset: CGFloat = 96
-        static let logScreenInset: CGFloat = 24
-    }
-
     private let store: CaptionStore
+    private let coach: CoachState
     private let panel: CaptionPanel
     private let hostingView: OverlayHostingView<SpeakerOverlayRoot>
-    private let interactionView: OverlayInteractionView
-    private var logHeight: CGFloat
-    private var logOrigin: CGPoint?
-    private var compactOrigin: CGPoint?
-    private var contentHeight: CGFloat = 48
-    private var shrinkTask: Task<Void, Never>?
-    private static let shrinkDelay: Duration = .milliseconds(1200)
+    private let defaults: UserDefaults
+    /// Bottom-center point the window is anchored to; the only saved position.
+    private var anchor: CGPoint
+    /// True while this controller itself moves/resizes the panel, so the
+    /// move notification does not overwrite the anchor (clamping may shift
+    /// the frame away from it temporarily).
+    private var isApplyingFrame = false
+    /// A smaller frame waits for the body's fade-out to finish; shrinking at
+    /// once cut the fade off (the body was clipped mid-animation).
+    private var pendingShrink: DispatchWorkItem?
+    /// Matches the `.easeOut(duration: 0.2)` in `SpeakerOverlayRoot`.
+    private static let collapseDelay: TimeInterval = 0.22
 
-    private static let logOriginKey = "overlay.log.origin"
-    private static let logHeightKey = "overlay.log.height"
-    private static let compactOriginKey = "overlay.compact.origin"
+    private static let anchorKey = "overlay.anchor"
 
-    init(store: CaptionStore) {
+    init(
+        store: CaptionStore, coach: CoachState, onToggleCoach: (() -> Void)? = nil,
+        defaults: UserDefaults = .standard
+    ) {
         self.store = store
-        let defaults = UserDefaults.standard
+        self.coach = coach
+        self.defaults = defaults
+        let saved = defaults.string(forKey: Self.anchorKey).flatMap { NSPointFromString($0) }
+        let mainVisible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        self.anchor = saved ?? OverlayGeometry.defaultAnchor(visible: mainVisible)
+        let visible = Self.screen(for: anchor)?.visibleFrame ?? mainVisible
 
-        let savedLogHeight = defaults.double(forKey: Self.logHeightKey)
-        self.logHeight = savedLogHeight > 0 ? CGFloat(savedLogHeight) : Metrics.logDefaultHeight
-        self.logOrigin = defaults.string(forKey: Self.logOriginKey).flatMap { NSPointFromString($0) }
-        self.compactOrigin = defaults.string(forKey: Self.compactOriginKey).flatMap { NSPointFromString($0) }
-
-        let hosting = OverlayHostingView(rootView: SpeakerOverlayRoot(store: store))
+        let hosting = OverlayHostingView(
+            rootView: SpeakerOverlayRoot(store: store, coach: coach)
+        )
         hosting.appearance = NSAppearance(named: .darkAqua)
         hosting.sizingOptions = []
         self.hostingView = hosting
-        let interaction = OverlayInteractionView(content: hosting)
-        self.interactionView = interaction
 
-        let panel = CaptionPanel(
-            contentRect: NSRect(x: 0, y: 0, width: Metrics.logWidth, height: Metrics.logDefaultHeight),
-            ui: store.ui
+        let frame = OverlayGeometry.frame(
+            state: store.ui,
+            fontSize: CaptionAppearance.fontSize(in: defaults),
+            anchor: anchor,
+            visible: visible
         )
+        let panel = CaptionPanel(contentRect: frame, ui: store.ui)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -86,33 +91,33 @@ final class OverlayPanelController: NSObject, ObservableObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.contentView = interaction
+        panel.contentView = hosting
         self.panel = panel
 
         super.init()
 
-        hosting.rootView = SpeakerOverlayRoot(
-            store: store,
-            onDragRect: { [weak self] rect in self?.dragRectChanged(rect) },
-            onContentHeight: { [weak self] height in
-                Task { @MainActor [weak self] in self?.contentHeightChanged(height) }
-            }
-        )
-
         panel.isMovableByWindowBackground = false
-        interaction.onResizeHeight = { [weak self] height, keepTopEdge in
-            self?.userResizedHeight(to: height, keepTopEdge: keepTopEdge)
-        }
-        interaction.onResizeEnded = { [weak self] in
-            guard let self else { return }
-            UserDefaults.standard.set(Double(self.logHeight), forKey: Self.logHeightKey)
-        }
+
+        // Real callbacks once self exists: the header's coach toggle, and a
+        // font-size change re-deriving the slot height.
+        hostingView.rootView = SpeakerOverlayRoot(
+            store: store,
+            coach: coach,
+            onToggleCoach: onToggleCoach,
+            onFontSizeChanged: { [weak self] in self?.fontSizeChanged() }
+        )
 
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(panelDidMove(_:)),
             name: NSWindow.didMoveNotification,
             object: panel
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screenParametersChanged(_:)),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
         )
         update()
         observe()
@@ -123,11 +128,12 @@ final class OverlayPanelController: NSObject, ObservableObject {
             _ = store.isRunning
             _ = store.status
             _ = store.overlayVisible
-            _ = store.overlayLocked
             _ = store.enabledSources
-            _ = store.ui.mode
+            _ = store.ui.showsTranscript
+            _ = store.ui.showsCoach
             _ = store.ui.isSearching
             _ = store.transcript.turns.count
+            _ = store.transcript.live
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -138,25 +144,24 @@ final class OverlayPanelController: NSObject, ObservableObject {
     }
 
     private func update() {
-        panel.ignoresMouseEvents = store.overlayLocked
-        interactionView.isInteractive = !store.overlayLocked
-
         guard shouldShowPanel else {
             panel.orderOut(nil)
             return
         }
 
-        applyModeGeometry()
+        applyFrame()
         panel.orderFrontRegardless()
         updateSearchKey()
     }
 
+    /// Hidden unless capturing, or stopped with a transcript to review:
+    /// after Stop the window stays in its current state until hidden.
     private var shouldShowPanel: Bool {
         guard store.overlayVisible else { return false }
         if store.isRunning { return true }
         switch store.status {
         case .stopping, .stopped:
-            return store.ui.mode == .log && !store.transcript.turns.isEmpty
+            return !store.transcript.turns.isEmpty
         default:
             return false
         }
@@ -170,144 +175,81 @@ final class OverlayPanelController: NSObject, ObservableObject {
         }
     }
 
-    private func applyModeGeometry() {
-        switch store.ui.mode {
-        case .log:
-            interactionView.allowedEdges = [.top, .bottom]
-            interactionView.heightRange = logHeightRange
-            apply(NSSize(width: Metrics.logWidth, height: clampedLogHeight))
-            positionPanel()
-        case .compact:
-            interactionView.allowedEdges = []
-            resizeCompact()
-            positionPanel()
-        }
-    }
-
-    private func dragRectChanged(_ frame: CGRect) {
-        guard !frame.isEmpty else {
-            interactionView.dragRect = .zero
+    /// One frame path: re-derive the window frame from the current state,
+    /// keeping the bottom-center anchor. Internal for `--overlay-probe`.
+    /// A shrink (body hidden, slot emptied) is deferred by `collapseDelay`
+    /// so the content can fade out inside the old frame first; the content
+    /// is bottom-aligned, so the extra height above is just transparent.
+    /// Growing and moving apply at once.
+    func applyFrame(deferShrink: Bool = true) {
+        let frame = targetFrame()
+        guard panel.frame != frame else {
+            pendingShrink?.cancel()
+            pendingShrink = nil
             return
         }
-        interactionView.dragRect = interactionView.convert(frame, from: hostingView)
-    }
-
-    private func contentHeightChanged(_ height: CGFloat) {
-        let rounded = ceil(height)
-        guard rounded != contentHeight else { return }
-        contentHeight = rounded
-        guard panel.isVisible, store.ui.mode == .compact else { return }
-        resizeCompact()
-    }
-
-    private var logHeightRange: ClosedRange<CGFloat> {
-        let available = (targetScreen()?.visibleFrame.height ?? 800) - Metrics.screenMargin
-        return Metrics.minLogHeight...max(Metrics.minLogHeight, available)
-    }
-
-    private var clampedLogHeight: CGFloat {
-        min(max(logHeight, logHeightRange.lowerBound), logHeightRange.upperBound)
-    }
-
-    private func resizeCompact() {
-        let visible = targetScreen()?.visibleFrame
-        let maxHeight = (visible?.height ?? 800) * Metrics.compactScreenFraction
-        let height = min(contentHeight, maxHeight)
-        let size = NSSize(width: Metrics.compactWidth, height: height)
-
-        let current = panel.frame.size
-        if height < current.height, current.width == Metrics.compactWidth {
-            scheduleShrink()
+        // A collapse in place: shorter, bottom edge unchanged. A move or a
+        // re-clamp to another spot applies at once.
+        let shrinking = frame.height < panel.frame.height - 0.5 && abs(panel.frame.minY - frame.minY) < 0.5
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if deferShrink, shrinking, !reduceMotion, panel.isVisible {
+            guard pendingShrink == nil else { return } // already scheduled; it re-derives then
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.pendingShrink = nil
+                self.applyFrame(deferShrink: false)
+            }
+            pendingShrink = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.collapseDelay, execute: work)
             return
         }
-        shrinkTask?.cancel()
-        apply(size)
+        pendingShrink?.cancel()
+        pendingShrink = nil
+        isApplyingFrame = true
+        panel.setFrame(frame, display: true)
+        isApplyingFrame = false
     }
 
-    private func userResizedHeight(to height: CGFloat, keepTopEdge: Bool) {
-        let clamped = min(max(height, logHeightRange.lowerBound), logHeightRange.upperBound)
-        logHeight = clamped
-        let frame = panel.frame
-        guard frame.height != clamped else { return }
-        let y = keepTopEdge ? frame.maxY - clamped : frame.minY
-        panel.setFrame(NSRect(x: frame.minX, y: y, width: frame.width, height: clamped), display: true)
+    private func targetFrame() -> NSRect {
+        let visible = Self.screen(for: anchor)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        return OverlayGeometry.frame(
+            state: store.ui,
+            fontSize: CaptionAppearance.fontSize(in: defaults),
+            anchor: anchor,
+            visible: visible,
+            hasLiveContent: store.transcript.hasLiveContent
+        )
     }
 
-    private func scheduleShrink() {
-        guard shrinkTask == nil else { return }
-        shrinkTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.shrinkDelay)
-            guard let self, !Task.isCancelled else { return }
-            self.shrinkTask = nil
-            let height = min(self.contentHeight, self.panel.frame.height)
-            self.apply(NSSize(width: self.panel.frame.width, height: height))
-        }
+    /// The screen the anchor belongs to (full frame, else nearest); see
+    /// `OverlayGeometry.screenIndex`. Never falls back to the main screen
+    /// just because the anchor sits over the Dock or menu bar.
+    private static func screen(for anchor: CGPoint) -> NSScreen? {
+        let screens = NSScreen.screens
+        return OverlayGeometry.screenIndex(for: anchor, frames: screens.map(\.frame)).map { screens[$0] }
+            ?? NSScreen.main
     }
 
-    private func apply(_ size: NSSize) {
-        shrinkTask?.cancel()
-        shrinkTask = nil
-        guard panel.frame.size != size else { return }
-        let origin = panel.frame.origin
-        panel.setContentSize(size)
-        panel.setFrameOrigin(origin)
+    /// Debug layout state for `--overlay-probe`; the app itself never reads it.
+    var debugLayout: (panelFrame: NSRect, hostingFrame: NSRect, hostingFitting: NSSize) {
+        (panel.frame, hostingView.frame, hostingView.fittingSize)
     }
 
-    private func positionPanel() {
-        let size = panel.frame.size
-        guard let screen = targetScreen() else { return }
-        let visible = screen.visibleFrame
-
-        let origin: CGPoint
-        switch store.ui.mode {
-        case .log:
-            if let saved = logOrigin, visible.contains(saved) {
-                origin = saved
-            } else {
-                origin = CGPoint(
-                    x: visible.maxX - Metrics.logWidth - Metrics.logScreenInset,
-                    y: visible.maxY - size.height - Metrics.logScreenInset
-                )
-            }
-        case .compact:
-            if let saved = compactOrigin, visible.contains(saved) {
-                origin = saved
-            } else {
-                origin = CGPoint(
-                    x: visible.midX - Metrics.compactWidth / 2,
-                    y: visible.minY + Metrics.compactBottomOffset
-                )
-            }
-        }
-
-        if panel.frame.origin != origin {
-            panel.setFrameOrigin(origin)
-        }
+    /// The appearance font size changed: the slot height depends on it.
+    private func fontSizeChanged() {
+        applyFrame()
     }
 
-    private func targetScreen() -> NSScreen? {
-        let anchor: CGPoint
-        switch store.ui.mode {
-        case .log:
-            anchor = logOrigin ?? panel.frame.origin
-        case .compact:
-            anchor = compactOrigin ?? panel.frame.origin
-        }
-        if let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(anchor) }) {
-            return screen
-        }
-        return NSScreen.main ?? NSScreen.screens.first
-    }
-
+    /// A user drag moves the window; save where its bottom-center ended up.
     @objc private func panelDidMove(_ notification: Notification) {
-        let origin = panel.frame.origin
-        switch store.ui.mode {
-        case .log:
-            logOrigin = origin
-            UserDefaults.standard.set(NSStringFromPoint(origin), forKey: Self.logOriginKey)
-        case .compact:
-            compactOrigin = origin
-            UserDefaults.standard.set(NSStringFromPoint(origin), forKey: Self.compactOriginKey)
-        }
+        guard !isApplyingFrame, panel.isVisible else { return }
+        anchor = OverlayGeometry.anchor(of: panel.frame)
+        defaults.set(NSStringFromPoint(anchor), forKey: Self.anchorKey)
+    }
+
+    /// Screen changes (display added/removed, resolution) re-clamp the frame.
+    @objc private func screenParametersChanged(_ notification: Notification) {
+        guard panel.isVisible else { return }
+        applyFrame(deferShrink: false)
     }
 }

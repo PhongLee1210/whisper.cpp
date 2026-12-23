@@ -35,6 +35,9 @@ struct TranscriptRow: Identifiable, Equatable, Sendable {
 final class TranscriptStore {
     private(set) var participants: [Participant] = []
     private(set) var turns: [Turn] = []
+    /// Final lines committed so far, appended or new turn alike: what the
+    /// overlay's "N new lines" pill counts (a turn can hold many lines).
+    private(set) var commitCount = 0
     private(set) var gaps: [SegmentTime] = []
     private(set) var live: [Speaker: LiveSegment] = [:]
     private(set) var activeSpeakerId: ParticipantID?
@@ -131,6 +134,12 @@ final class TranscriptStore {
 
     var presentParticipants: [Participant] {
         participants.filter(\.isPresent)
+    }
+
+    /// Whether the live slot has anything to show: final turns or interim
+    /// words. Drives the slot's fixed height (compact while waiting).
+    var hasLiveContent: Bool {
+        !turns.isEmpty || !live.isEmpty
     }
 
     func participant(_ id: ParticipantID) -> Participant? {
@@ -234,6 +243,7 @@ final class TranscriptStore {
 
 private extension TranscriptStore {
     func commitTurn(_ channel: Speaker, text: String, segment: SegmentTime, speakerId: ParticipantID) {
+        commitCount += 1
         // Same speaker as the turn just before this segment: append, no new row.
         if let previous = turns.lastIndex(where: { $0.startTime < segment.start }),
            turns[previous].speakerId == speakerId {

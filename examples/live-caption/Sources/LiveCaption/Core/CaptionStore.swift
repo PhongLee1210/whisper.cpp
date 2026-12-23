@@ -9,7 +9,6 @@ final class CaptionStore {
     var themEnabled: Bool { didSet { persist(themEnabled, Keys.them); sourceChanged(.them, themEnabled) } }
     var meEnabled: Bool { didSet { persist(meEnabled, Keys.me); sourceChanged(.me, meEnabled) } }
     var overlayVisible: Bool { didSet { persist(overlayVisible, Keys.overlayVisible) } }
-    var overlayLocked: Bool { didSet { persist(overlayLocked, Keys.overlayLocked) } }
     /// Opt-in: also save `mic.m4a` / `system.m4a` into the meeting folder.
     /// Read at Start, so a change applies to the next meeting.
     var saveAudio: Bool { didSet { persist(saveAudio, Keys.saveAudio) } }
@@ -83,7 +82,7 @@ final class CaptionStore {
         self.recorder = recorder
         self.ui = OverlayUIState(defaults: defaults)
         defaults.register(defaults: [
-            Keys.them: true, Keys.me: true, Keys.overlayVisible: true, Keys.overlayLocked: true,
+            Keys.them: true, Keys.me: true, Keys.overlayVisible: true,
             // On by default so diarization has audio to work with. A value
             // the user already set explicitly still wins, by UserDefaults rules.
             Keys.saveAudio: true,
@@ -91,7 +90,6 @@ final class CaptionStore {
         themEnabled = defaults.bool(forKey: Keys.them)
         meEnabled = defaults.bool(forKey: Keys.me)
         overlayVisible = defaults.bool(forKey: Keys.overlayVisible)
-        overlayLocked = defaults.bool(forKey: Keys.overlayLocked)
         saveAudio = defaults.bool(forKey: Keys.saveAudio)
         overlayOrigin = defaults.string(forKey: Keys.overlayOrigin).map { NSPointFromString($0) }
     }
@@ -354,7 +352,6 @@ final class CaptionStore {
         static let them = "source.them"
         static let me = "source.me"
         static let overlayVisible = "overlay.visible"
-        static let overlayLocked = "overlay.locked"
         static let overlayOrigin = "overlay.origin"
         static let saveAudio = "meeting.saveAudio"
     }

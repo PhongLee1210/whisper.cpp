@@ -8,6 +8,7 @@ enum SelfTest {
         var passed = true
         passed = EngineSelfTest.run() && passed
         passed = CoreSelfTest.run() && passed
+        passed = OverlayGeometrySelfTest.run() && passed
         passed = VisionSelfTest.run() && passed
         passed = CoachSelfTest.run() && passed
         passed = PlaybookSelfTest.run() && passed

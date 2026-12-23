@@ -5,7 +5,10 @@ import SwiftUI
 struct LiveCaptionApp: App {
     private let store: CaptionStore
     private let overlayController: OverlayPanelController
-    private let coachController: CoachPanelController
+    /// The reply coach: its card is the overlay window's coach drawer now;
+    /// ⌃⌥K toggles the drawer (and shows the window if hidden).
+    private let coach: CoachState
+    private var coachHotKey: GlobalHotKey?
     /// The current meeting note and its agenda, shared by the coach, the note
     /// window and the recap.
     private let notes: NoteStore
@@ -22,18 +25,28 @@ struct LiveCaptionApp: App {
     init() {
         let store = CaptionStore(engine: LiveCaptionEngine())
         self.store = store
-        overlayController = OverlayPanelController(store: store)
         notes = NoteStore()
         agenda = AgendaTracker()
         playbookList = PlaybookLibrary().all()
-        coachController = CoachPanelController(
-            coach: CoachState(
-                transcript: store.transcript,
-                notes: notes,
-                agenda: agenda,
-                playbooks: PlaybookLibrary()
-            )
+        let coach = CoachState(
+            transcript: store.transcript,
+            notes: notes,
+            agenda: agenda,
+            playbooks: PlaybookLibrary()
         )
+        self.coach = coach
+        // One coach toggle everywhere: ⌃⌥K, the header bubble, both flip the
+        // drawer; opening refreshes the card (coach.toggle() semantics).
+        let toggleCoach: @MainActor () -> Void = { [weak store, weak coach] in
+            guard let store, let coach else { return }
+            let opening = !store.ui.showsCoach
+            store.ui.showsCoach = opening
+            if opening { coach.refresh() }
+            store.overlayVisible = true
+        }
+        overlayController = OverlayPanelController(store: store, coach: coach, onToggleCoach: toggleCoach)
+        let hotKey = GlobalHotKey.coach
+        coachHotKey = GlobalHotKey(keyCode: hotKey.keyCode, modifiers: hotKey.modifiers, action: toggleCoach)
         // Recover interrupted meetings and purge old drafts before any capture
         // starts, so the new recording is never touched.
         let library = MeetingLibrary()

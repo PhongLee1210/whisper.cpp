@@ -124,45 +124,82 @@ enum Snapshot {
             colors: [Color(hex: 0x2B4C7E), Color(hex: 0xD9A05B), Color(hex: 0xE9EEF3)],
             startPoint: .topLeading, endPoint: .bottomTrailing
         )
+        let fontSize = CaptionAppearance.fontSize(in: defaults)
 
-        func render(_ name: String, _ store: CaptionStore) {
-            let isLog = store.ui.mode == .log
-            let width = (isLog ? SpeakerTokens.logWidth : SpeakerTokens.compactWidth) + 40
-            let view = SpeakerOverlayRoot(store: store)
+        /// Renders the one-window overlay at its real geometry for a state.
+        func render(_ name: String, _ store: CaptionStore, coach: CoachState? = nil) {
+            let size = OverlayGeometry.contentSize(
+                showsTranscript: store.ui.showsTranscript,
+                showsCoach: store.ui.showsCoach,
+                fontSize: fontSize,
+                visibleWidth: 1400,
+                hasLiveContent: store.transcript.hasLiveContent
+            )
+            let view = SpeakerOverlayRoot(store: store, coach: coach ?? CoachState(transcript: store.transcript))
                 .environment(\.forcesGlassFallback, true)
-                .frame(height: isLog ? 620 : nil)
-                .fixedSize(horizontal: false, vertical: !isLog)
+                .frame(width: size.width, height: size.height)
                 .padding(20)
                 .background(backdrop)
-            png(view, NSSize(width: width, height: isLog ? 660 : 10), "\(dir)/\(name).png", dark: true, fixedHeight: isLog)
+            png(view, NSSize(width: size.width + 40, height: size.height + 40), "\(dir)/\(name).png", dark: true, fixedHeight: true)
         }
 
-        for people in [2, 6, 9] {
-            let store = speakerStore(people: people)
-            store.ui.mode = .log
-            render("speaker-log-n\(people)", store)
-        }
+        // Waiting for the first words: icon-only listening cue, compact slot.
+        let waiting = speakerStore(people: 2)
+        waiting.transcript.begin(at: 0)
+        waiting.ui.showsTranscript = false
+        waiting.ui.showsCoach = false
+        render("overlay-bar-empty", waiting)
 
+        // The bar: previous line above the live text.
+        let bar = speakerStore(people: 2)
+        bar.ui.showsTranscript = false
+        bar.ui.showsCoach = false
+        render("overlay-bar", bar)
+
+        // More speakers in the call: the header key grows.
+        let barMany = speakerStore(people: 6)
+        barMany.ui.showsTranscript = false
+        barMany.ui.showsCoach = false
+        render("overlay-bar-n6", barMany)
+
+        // Transcript open: color-rule rows, no previous line in the slot.
+        let transcript = speakerStore(people: 6)
+        transcript.ui.showsTranscript = true
+        transcript.ui.showsCoach = false
+        render("overlay-transcript", transcript)
+
+        // Coach drawer alone: full window width.
+        let coachAlone = speakerStore(people: 2)
+        coachAlone.ui.showsTranscript = false
+        coachAlone.ui.showsCoach = true
+        render("overlay-coach", coachAlone, coach: snapshotCoach(transcript: coachAlone.transcript))
+
+        // Transcript and coach side by side: coach fixed at 290 pt.
+        let both = speakerStore(people: 2)
+        both.ui.showsTranscript = true
+        both.ui.showsCoach = true
+        render("overlay-both", both, coach: snapshotCoach(transcript: both.transcript))
+
+        // After Stop: "Stopped" header, "Open in Meetings" controls.
+        let stopped = speakerStore(people: 2)
+        stopped.ui.showsTranscript = false
+        stopped.ui.showsCoach = false
+        render("overlay-stopped", stopped)
+
+        // Filtered to one speaker.
         let filtered = speakerStore(people: 9)
-        filtered.ui.mode = .log
+        filtered.ui.showsTranscript = true
+        filtered.ui.showsCoach = false
         filtered.ui.filter = "remote-8"
-        render("speaker-log-filter-empty", filtered)
+        render("overlay-filtered", filtered)
 
-        let unlocked = speakerStore(people: 1)
-        unlocked.ui.mode = .log
-        unlocked.overlayLocked = false
-        render("speaker-log-unlocked-n1", unlocked)
-
-        let locked = speakerStore(people: 6)
-        locked.ui.mode = .log
-        locked.overlayLocked = true
-        render("speaker-log-locked", locked)
-
-        for people in [2, 6, 9] {
-            let store = speakerStore(people: people)
-            store.ui.mode = .compact
-            render("speaker-compact-n\(people)", store)
-        }
+        // Searching: field open with a query.
+        let searching = speakerStore(people: 6)
+        searching.ui.showsTranscript = true
+        searching.ui.showsCoach = false
+        searching.ui.isSearching = true
+        searching.ui.searchQuery = "QA"
+        render("overlay-searching", searching)
     }
 
     /// The sample meeting note: a design review with one risk the user's own
@@ -185,6 +222,24 @@ enum Snapshot {
     /// Playbooks without any user overrides, for popover and window snapshots.
     static func snapshotPlaybooks() -> [Playbook] {
         PlaybookLibrary(userRoot: meetingsRoot.appendingPathComponent("no-playbooks")).all()
+    }
+
+    /// A coach state over a transcript and the sample note, with a built
+    /// rules-only card (no model in snapshots).
+    static func snapshotCoach(transcript: TranscriptStore) -> CoachState {
+        let notes = snapshotNotes()
+        let agenda = AgendaTracker()
+        agenda.reset(items: notes.parsed.items, sessionStart: 0)
+        agenda.autoMark(myUtterances: CoachState.utterances(from: transcript), items: notes.parsed.items)
+        let coach = CoachState(
+            transcript: transcript,
+            notes: notes,
+            agenda: agenda,
+            playbooks: PlaybookLibrary(userRoot: meetingsRoot.appendingPathComponent("no-playbooks")),
+            modelFactory: { .failure(.message("snapshot")) }
+        )
+        coach.refresh()
+        return coach
     }
 
     /// Coach card over a short decision talk with a meeting note: chip row,
@@ -211,20 +266,16 @@ enum Snapshot {
             speaker: RosterEntry.you
         )
 
-        let notes = snapshotNotes()
-        let agenda = AgendaTracker()
-        agenda.reset(items: notes.parsed.items, sessionStart: 0)
-        agenda.autoMark(myUtterances: CoachState.utterances(from: transcript), items: notes.parsed.items)
-
-        let coach = CoachState(
-            transcript: transcript,
-            notes: notes,
-            agenda: agenda,
-            playbooks: PlaybookLibrary(userRoot: meetingsRoot.appendingPathComponent("no-playbooks")),
-            modelFactory: { .failure(.message("snapshot")) }
+        let coach = snapshotCoach(transcript: transcript)
+        png(
+            CoachCardView(coach: coach, hotKeyLabel: "⌃⌥K")
+                .frame(width: OverlayGeometry.coachWidth)
+                .speakerSurface(cornerRadius: SpeakerTokens.overlayRadius)
+                .environment(\.forcesGlassFallback, true),
+            NSSize(width: OverlayGeometry.coachWidth + 40, height: 200),
+            "\(dir)/coach-card.png",
+            dark: true
         )
-        coach.refresh()
-        png(CoachCardView(coach: coach, hotKeyLabel: "⌃⌥K"), NSSize(width: CoachCardView.width, height: 200), "\(dir)/coach-card.png", dark: true)
     }
 
     /// The note window: playbook picked, template inserted, one item typed.
@@ -238,6 +289,69 @@ enum Snapshot {
             "\(dir)/note-window.png",
             fixedHeight: true
         )
+    }
+
+    /// `--overlay-probe`: measures the real overlay layout without showing a
+    /// window or touching audio. Part A drives the actual panel through
+    /// `applyFrame` (panel hidden); Part B reads the SwiftUI root's natural
+    /// size per state and font, on the real OS (Liquid Glass path included).
+    static func overlayProbe() -> Never {
+        _ = NSApplication.shared
+        let realFontSize = CaptionAppearance.fontSize(in: .standard)
+        print("== part A: controller path (font \(realFontSize), real defaults) ==")
+        for (t, c, empty) in [(false, false, false), (true, false, false), (false, false, true), (true, true, false)] {
+            let store = speakerStore(people: 2)
+            if empty { store.transcript.begin(at: 0) }
+            store.ui.showsTranscript = t
+            store.ui.showsCoach = c
+            store.overlayVisible = false
+            let controller = OverlayPanelController(store: store, coach: CoachState(transcript: store.transcript))
+            controller.applyFrame()
+            let layout = controller.debugLayout
+            let want = OverlayGeometry.contentSize(
+                showsTranscript: t, showsCoach: c, fontSize: realFontSize, visibleWidth: 1400,
+                hasLiveContent: !empty
+            )
+            print(
+                "state (\(t),\(c)) empty=\(empty): panel \(Int(layout.panelFrame.width))x\(Int(layout.panelFrame.height))"
+                + " hosting \(Int(layout.hostingFrame.width))x\(Int(layout.hostingFrame.height))"
+                + " hostingFitting \(Int(layout.hostingFitting.width))x\(Int(layout.hostingFitting.height))"
+                + " expected \(Int(want.width))x\(Int(want.height))"
+            )
+        }
+
+        print("== part B: SwiftUI natural size (snapshot defaults, real glass path) ==")
+        for fontSize in [14.0, 16.0, 20.0] {
+            defaults.set(fontSize, forKey: CaptionAppearance.fontSizeKey)
+            for (t, c, empty, fallback) in [
+                (false, false, false, false), (false, false, true, false), (true, false, false, false),
+                (true, true, false, false), (true, false, false, true),
+            ] {
+                let store = speakerStore(people: 2)
+                if empty { store.transcript.begin(at: 0) }
+                store.ui.showsTranscript = t
+                store.ui.showsCoach = c
+                let root = SpeakerOverlayRoot(store: store, coach: CoachState(transcript: store.transcript))
+                    .environment(\.forcesGlassFallback, fallback)
+                    .defaultAppStorage(defaults)
+                let host = NSHostingView(rootView: root)
+                host.appearance = NSAppearance(named: .darkAqua)
+                host.layoutSubtreeIfNeeded()
+                let fit = host.fittingSize
+                let want = OverlayGeometry.contentSize(
+                    showsTranscript: t, showsCoach: c, fontSize: fontSize, visibleWidth: 1400,
+                    hasLiveContent: !empty
+                )
+                // Width is intrinsic here (text given infinite space); only
+                // the height must match, since the window drives width.
+                let verdict = abs(fit.height - want.height) < 1.5 ? "ok" : "MISMATCH"
+                print(
+                    "font \(Int(fontSize)) state (\(t),\(c)) empty=\(empty) fallback=\(fallback):"
+                    + " fitting \(Int(fit.width))x\(Int(fit.height)) expected \(Int(want.width))x\(Int(want.height)) \(verdict)"
+                )
+            }
+        }
+        exit(0)
     }
 
     static func run(dir: String) async {
